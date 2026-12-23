@@ -1,0 +1,65 @@
+menu "C3 Modbus 485 Node Configuration"
+
+    config WIFI_SSID
+        string "WiFi SSID"
+        default "EMTEK"
+
+    config WIFI_PASSWORD
+        string "WiFi Password"
+        default "emtek300938"
+
+    config STATIC_NETMASK
+        string "Static netmask"
+        default "255.255.252.0"
+
+    config STATIC_GATEWAY
+        string "Static gateway"
+        default "172.16.9.103"
+
+    config TCP_PORT
+        int "Passthrough TCP server port"
+        default 502
+
+    config MQTT_BROKER_URL
+        string "MQTT broker URL"
+        default "mqtt://172.16.9.103:1883"
+
+    config MQTT_TOPIC_PREFIX
+        string "MQTT topic base"
+        default "modbus/node"
+
+    config MB_SLAVE_ADDR
+        int "Modbus RTU slave address"
+        default 1
+        range 1 247
+
+    config MB_REG_START
+        int "Holding register start address"
+        default 0
+
+    config MB_REG_COUNT
+        int "Holding register count (max 60)"
+        default 8
+        range 1 60
+
+    config MB_POLL_MS
+        int "MQTT mode poll interval (ms)"
+        default 1000
+
+    config RS485_BAUD
+        int "RS485 baud"
+        default 9600
+
+    config RS485_TX_GPIO
+        int "RS485 TX GPIO (to MAX485 DI)"
+        default 4
+
+    config RS485_RX_GPIO
+        int "RS485 RX GPIO (from MAX485 RO)"
+        default 5
+
+    config RS485_DE_GPIO
+        int "RS485 DE/RE GPIO"
+        default 6
+
+endmenu
