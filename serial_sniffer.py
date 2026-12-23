@@ -50,14 +50,28 @@ def resp_len(func, qty):
     return 8                                 # 05/06/15/16 echo
 
 
-def split_frames(buf):
-    """returns (frames, remainder). Glitch-tolerant, split REQ and RESP."""
+def split_frames(buf, last):
+    """returns (frames, remainder). Glitch-tolerant, split REQ and RESP.
+
+    last = (slave, func, exp) of the most recent request, or None.
+    If the buffer head looks like a partial response of `last`, WAIT for more
+    bytes instead of skipping them as noise."""
     frames = []
     i = 0
-    while len(buf) - i >= 8:
+    while True:
+        # head is a partial response of the pending request -> wait
+        if (last and i == 0 and len(buf) >= 2 and buf[0] == last[0]
+                and (buf[1] & 0x7F) == last[1] and len(buf) < last[2]):
+            return frames, buf
+        if len(buf) - i < 8:
+            break
         seg = buf[i:]
         if not crc_ok(seg[:8]):
-            i += 1                           # skip glitch byte, retry
+            # a partial response may also start mid-buffer after noise
+            if (last and len(buf) - i >= 2 and buf[i] == last[0]
+                    and (buf[i + 1] & 0x7F) == last[1] and len(buf) - i < last[2]):
+                break                     # wait for the rest of it
+            i += 1                        # skip glitch byte, retry
             continue
         slave, func = seg[0], seg[1] & 0x7F
         if func not in FUNC_NAMES:
@@ -65,8 +79,8 @@ def split_frames(buf):
             continue
         qty = (seg[4] << 8) | seg[5]
         if func in (5, 6):
-            qty = 1                          # single write: val in 4..5
-        frames.append(seg[:8])               # the request
+            qty = 1                       # single write: val in 4..5
+        frames.append(seg[:8])            # the request
         i += 8
         seg = buf[i:]
         if not seg:
@@ -78,11 +92,13 @@ def split_frames(buf):
             continue
         # normal response: same slave, same func, expected length
         exp = resp_len(func, qty)
-        if seg[0] == slave and seg[1] == func and len(seg) >= exp:
+        if seg[0] == slave and seg[1] == func:
+            if len(seg) < exp:
+                return frames, buf[i:]    # wait for the rest
             frames.append(seg[:exp])
             i += exp
             continue
-        # no matching response yet - keep remainder for later bytes
+        # no matching response - remainder re-scanned next round
         break
     return frames, buf[i:]
 
@@ -137,7 +153,8 @@ def main():
     log = open(LOG_FILE, "a", encoding="utf-8")
     print("sniffing %s @ %d (receive-only, log: %s) - Ctrl-C to stop" % (port, baud, LOG_FILE))
     buf = b""
-    last = time.time()
+    last = None                              # (slave, func, exp resp len)
+    last_byte_seen = time.time()
     n = 0
     try:
         while True:
@@ -145,15 +162,22 @@ def main():
             now = time.time()
             if chunk:
                 buf += chunk
-                last = now
-                fs, buf = split_frames(buf)
+                last_byte_seen = now
+                fs, buf = split_frames(buf, last)
                 for f in fs:
                     emit(f, log)
                     n += 1
-            elif buf and now - last > 0.006:    # idle gap -> flush remainder
+                    if len(f) == 8 and crc_ok(f) and (f[1] & 0x7F) in FUNC_NAMES:
+                        slave, func = f[0], f[1] & 0x7F
+                        qty = (f[4] << 8) | f[5]
+                        if func in (5, 6):
+                            qty = 1
+                        last = (slave, func, resp_len(func, qty))
+            elif buf and now - last_byte_seen > 0.006:   # idle gap -> flush
                 emit(buf, log)
                 n += 1
                 buf = b""
+                last = None
     except KeyboardInterrupt:
         print("\nstopped, %d frames logged" % n)
 
