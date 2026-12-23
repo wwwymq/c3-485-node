@@ -34,8 +34,9 @@ WiFi 485 网关 + 轮询采集节点：一台 ESP32-C3 SuperMini 同时提供三
 
 ### 1.3 调试设备
 
-- USB-485 转换器（COM43，可拔）+ PC 从机仿真器 `modbus_slave_sim.py`
-- 节点 USB 直连（COM42，USB-Serial-JTAG，REPL/救砖用）
+- USB-485 转换器（COM4，可拔）+ PC 从机仿真器 `modbus_slave_sim.py`
+- 节点 USB 直连（COM3，USB-Serial-JTAG，REPL/救砖用）
+- 串口号已从 COM42/43 改小为 COM3/4（设备管理器高级设置，兼容不认高 COM 号的软件）
 
 ---
 
@@ -172,7 +173,7 @@ WiFi 485 网关 + 轮询采集节点：一台 ESP32-C3 SuperMini 同时提供三
 
 ```bash
 # PC 当 Modbus 从机（接 USB-485 时）
-python modbus_slave_sim.py COM43 [baud] [parity]
+python modbus_slave_sim.py COM4 [baud] [parity]
 
 # 本地透传主站工具（走 TCP 502，无需串口）
 python pc_modbus_master.py read  1 4 0 4      # 读保持寄存器
@@ -180,14 +181,22 @@ python pc_modbus_master.py iread 1 3 0 8      # 读输入寄存器
 python pc_modbus_master.py wreg  1 6 100 123  # 写单寄存器
 python pc_modbus_master.py coils/din/wcoil ... # 线圈/离散量/写线圈
 
-# 485 总线被动监听（USB-485 转换器并到 A/B 总线，只收不发）
-python serial_sniffer.py COM43 9600          # 全总线流量解码，写 bus_capture.log
+# 485 总线被动监听 - 方式一：USB-485 转换器并到 A/B 总线（COM4，只收不发）
+python serial_sniffer.py COM4 9600           # 全总线流量实时解码，写 bus_capture.log
+
+# 485 总线被动监听 - 方式二：ESP32 节点自身抓包（无需 USB-485，固件零污染）
+python -m mpremote connect COM3 run sniff_capture.py    # 软复位→抓 30s 原始字节→存设备 cap_raw.json
+python -m mpremote connect COM3 cp :cap_raw.json ./cap_raw.json
+python parse_capture.py --file cap_raw.json             # PC 离线解码（CRC 扫描 + REQ/RESP 配对）
+python -m mpremote connect COM3 reset                   # 结束后重启恢复正常节点服务
+# 抓包期间节点 Web/轮询暂停（软复位）；可另开 PC 主站（bus_ping.py COM4）制造流量
+python bus_ping.py COM4 5                               # 临时主站：向从机1 连发 N 个 FC04
 
 # 透传桥接 / 抓包工具 serial_tcp_bridge.py（两种模式）
 # ① TCP 抓包代理（无需驱动，立即可用）：本机软件连 localhost:5021，帧全记录
 python serial_tcp_bridge.py proxy 5021 172.16.9.160 502
-# ② 虚拟串口（需先装 com0com 空调制解调驱动，默认生成 COM3<->COM4 对）：
-#    软件打开 COM3，桥接脚本占 COM4 转发到节点
+# ② 虚拟串口（需先装 com0com 空调制解调驱动；方案已弃用，且 COM3/COM4 现已被实体设备占用）：
+#    软件打开虚拟口，桥接脚本占另一口转发到节点
 python serial_tcp_bridge.py com COM4 172.16.9.160 502
 # 输出：时间戳 + 方向 + hex + RTU 解码（从机/功能码/寄存器数），同步写入 modbus_capture.log
 ```
@@ -255,11 +264,11 @@ python -c "import urllib.request; urllib.request.urlopen(
 ### 7.2 USB 救砖（Web 挂了才用）
 
 ```bash
-python -m mpremote connect COM42 cp mp_main.py :main.py
-python -m mpremote connect COM42 reset
+python -m mpremote connect COM3 cp mp_main.py :main.py
+python -m mpremote connect COM3 reset
 ```
 
-注意：打开 COM42 会触发 USB-Serial-JTAG 复位；REPL 注入需等 `>>>` 提示符且单会话独占。
+注意：打开 COM3 会触发 USB-Serial-JTAG 复位；REPL 注入需等 `>>>` 提示符且单会话独占。
 
 ### 7.3 刷 MicroPython 底层固件
 
@@ -273,7 +282,7 @@ python -m mpremote connect COM42 reset
 | WebUI 全白 | HTML 非 raw 字符串中 `\"` 被 Python 吃掉 → `&quot;` / 事件委托 |
 | 勾选保存丢失 | conv 整体收集 `{enable,scale,offset,signed}`，signed 必保留 |
 | 32KB 上传 web 假死 | 全量攒 RAM 抛 MemoryError 杀死 web_task → 流式写盘 + 兜底异常 |
-| COM43 消失 | USB-485 被拔 → 改走 TCP 502 透传调试 |
+| COM4 消失 | USB-485 被拔 → 改走 TCP 502 透传调试 |
 | 看板连不上 | CDN 被墙 → mqtt.js/chart.js 全部本地化并部署树莓派 |
 | topic 带 /data 后缀 | extra 模块注入时已剥掉，直接拼任务名 |
 
