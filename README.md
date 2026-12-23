@@ -180,6 +180,9 @@ python pc_modbus_master.py iread 1 3 0 8      # 读输入寄存器
 python pc_modbus_master.py wreg  1 6 100 123  # 写单寄存器
 python pc_modbus_master.py coils/din/wcoil ... # 线圈/离散量/写线圈
 
+# 485 总线被动监听（USB-485 转换器并到 A/B 总线，只收不发）
+python serial_sniffer.py COM43 9600          # 全总线流量解码，写 bus_capture.log
+
 # 透传桥接 / 抓包工具 serial_tcp_bridge.py（两种模式）
 # ① TCP 抓包代理（无需驱动，立即可用）：本机软件连 localhost:5021，帧全记录
 python serial_tcp_bridge.py proxy 5021 172.16.9.160 502
@@ -285,6 +288,7 @@ python -m mpremote connect COM42 reset
 | `task_template.py` | AI 生成自定义协程的模板（含约定注释） |
 | `extra_demo.py` | 模板示例任务 |
 | `modbus_slave_sim.py` | PC Modbus RTU 从机仿真器 |
+| `serial_sniffer.py` | 485 总线被动监听（USB-485 并接总线），REQ/RESP 精确分帧 + RTU 解码 |
 | `serial_tcp_bridge.py` | 透传桥接/抓包：TCP 抓包代理（免驱动）与 com0com 虚拟串口两种模式 |
 | `pc_modbus_master.py` | 本地透传主站工具（TCP 502） |
 | `dashboard.html`(+js) | 车间 MQTT 看板（树莓派 :8080） |
