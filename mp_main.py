@@ -78,10 +78,40 @@ apply_uart()
 
 # ---- Modbus RTU ----
 def build_req(t):
+    """read: 1/2/3/4 (qty limited); write: 5/6 use values[0], 15/16 use values list"""
     slave, f = int(t["slave"]), int(t["func"])
     start, qty = int(t["start"]), int(t.get("qty", 1))
     if f in (1, 2, 3, 4):
+        if f in (3, 4) and not (1 <= qty <= 125):
+            return None
+        if f in (1, 2) and not (1 <= qty <= 2000):
+            return None
         body = bytes([slave, f]) + struct.pack(">HH", start, qty)
+    elif f == 5:                      # write single coil
+        vals = t.get("values") or []
+        body = bytes([slave, f]) + struct.pack(">HH", start, 0xFF00 if (vals and vals[0]) else 0)
+    elif f == 6:                      # write single register
+        vals = t.get("values") or []
+        body = bytes([slave, f]) + struct.pack(">HH", start, int(vals[0] if vals else 0) & 0xFFFF)
+    elif f == 15:                     # write multiple coils
+        vals = [int(v) for v in (t.get("values") or [])]
+        qty = len(vals)
+        if not (1 <= qty <= 1968):
+            return None
+        nb = (qty + 7) // 8
+        bits = bytearray(nb)
+        for i, v in enumerate(vals):
+            if v:
+                bits[i // 8] |= 1 << (i % 8)
+        body = bytes([slave, f]) + struct.pack(">HHB", start, qty, nb) + bytes(bits)
+    elif f == 16:                     # write multiple registers
+        vals = [int(v) & 0xFFFF for v in (t.get("values") or [])]
+        qty = len(vals)
+        if not (1 <= qty <= 123):
+            return None
+        body = bytes([slave, f]) + struct.pack(">HHB", start, qty, 2 * qty)
+        for v in vals:
+            body += struct.pack(">H", v)
     else:
         return None
     c = crc16(body)
@@ -154,6 +184,11 @@ def parse_resp(req, d):
             for i in range(qty):
                 out.append((d[3 + i // 8] >> (i % 8)) & 1)
             return out
+    if f in (5, 6, 15, 16):
+        # write echo: first 6 bytes (addr, func, start, data) mirror the request
+        if len(d) == 8 and d[:6] == req[:6]:
+            return ["ok"]
+        return None
     return None
 
 
@@ -397,7 +432,7 @@ async def poll_task():
             async with mb_lock:
                 d = mb_exchange(req)
             regs = parse_resp(req, d)
-            if regs is not None:
+            if regs is not None and req[1] <= 4:   # conv only for read funcs
                 regs = conv_regs(t, regs)
             up_s = time.ticks_diff(time.ticks_ms(), BOOT) // 1000
             state["polls"][name] = {"regs": regs, "ok": regs is not None, "ts": up_s}
@@ -513,6 +548,7 @@ input.t{padding:3px 5px;width:64px}input.t.w{width:100px}
 <div class="card"><h2>轮询数值</h2><table id="polls"><tr><th>任务</th><th>寄存器值</th><th>状态</th><th>更新(s)</th></tr></table></div>
 <div class="card"><h2>轮询任务</h2>
 <div class="scroll"><table id="tasks"></table></div>
+<div id="funcinfo" style="margin-top:6px;font-size:12px;color:#666"></div>
 <div style="margin-top:8px">
 <button onclick="addTask()">添加任务</button>
 <button onclick="saveTasks()">保存任务</button>
@@ -568,14 +604,17 @@ async function refresh(){
     $("coros").innerHTML=ch;
   }catch(e){}
 }
+const FUNCS=[[1,"01 读线圈"],[2,"02 读离散量"],[3,"03 读保持寄存器"],[4,"04 读输入寄存器"],
+  [5,"05 写单线圈"],[6,"06 写单寄存器"],[15,"15 写多线圈"],[16,"16 写多寄存器"]];
 function taskRow(t){
   const cv=t.conv||{};
   return "<tr><td><input class='t w' data-f='name' value='"+(t.name||"")+"'></td>"+
   "<td><input class='t n' data-f='slave' type='number' value='"+(t.slave==null?1:t.slave)+"'></td>"+
-  "<td><select data-f='func'>"+[1,2,3,4].map(function(f){return "<option"+(t.func==f?" selected":"")+">"+f+"</option>";}).join("")+"</select></td>"+
+  "<td><select data-f='func'>"+FUNCS.map(function(a){return "<option value='"+a[0]+"'"+(t.func==a[0]?" selected":"")+">"+a[1]+"</option>";}).join("")+"</select></td>"+
   "<td><input class='t n' data-f='start' type='number' value='"+(t.start==null?0:t.start)+"'></td>"+
   "<td><input class='t n' data-f='qty' type='number' value='"+(t.qty==null?1:t.qty)+"'></td>"+
   "<td><input class='t n' data-f='interval_ms' type='number' value='"+(t.interval_ms==null?1000:t.interval_ms)+"'></td>"+
+  "<td><input class='t' style='width:110px' data-f='value' value='"+(t.values?t.values.join(","):"")+"' placeholder='写任务用'></td>"+
   "<td><input data-f='conv' type='checkbox'"+(cv.enable?" checked":"")+"></td>"+
   "<td><input class='t n' data-f='scale' type='number' step='any' value='"+(cv.scale==null?"":cv.scale)+"'></td>"+
   "<td><input class='t n' data-f='offset' type='number' step='any' value='"+(cv.offset==null?"":cv.offset)+"'></td>"+
@@ -585,9 +624,11 @@ function taskRow(t){
 }
 async function loadTasks(){
   const r=await fetch('/api/cfg');const j=await r.json();
-  let h="<tr><th>名称</th><th>从机</th><th>功能码</th><th>起始</th><th>数量</th><th>间隔ms</th><th>换算</th><th>换算×</th><th>偏置</th><th>有符号</th><th>启用</th><th>操作</th></tr>";
+  let h="<tr><th>名称</th><th>从机</th><th>功能码</th><th>起始</th><th>数量</th><th>间隔ms</th><th>写入值</th><th>换算</th><th>换算×</th><th>偏置</th><th>有符号</th><th>启用</th><th>操作</th></tr>";
   for(const t of (j.tasks||[]))h+=taskRow(t);
-  $("tasks").innerHTML=h;}
+  $("tasks").innerHTML=h;
+  $("funcinfo").textContent="功能码: "+FUNCS.map(a=>a[0]+"="+a[1].slice(3)).join(" / ")+
+    "；写任务(05/06)填单个值，(15/16)填逗号分隔多个值，读任务忽略；换算只对读功能码生效";}
 function addTask(){
   $("tasks").insertAdjacentHTML("beforeend",
     taskRow({name:"task"+($("tasks").rows.length),slave:1,func:3,start:0,qty:1,interval_ms:1000}));}
@@ -601,6 +642,8 @@ async function saveTasks(){
       start:+g("start").value||0,qty:+g("qty").value||1,
       interval_ms:+g("interval_ms").value||1000};
     const sc=g("scale").value.trim(),of=g("offset").value.trim();
+    const vv=g("value").value.trim();
+    if(vv!=="")t.values=vv.split(",").map(function(s){return +s.trim();});
     const cv={enable:g("conv").checked,signed:g("signed").checked,
       scale:sc===""?1:+sc,offset:of===""?0:+of};
     if(cv.enable||cv.signed||sc!==""||of!=="")t.conv=cv;  // signed 等勾选状态始终保留
