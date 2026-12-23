@@ -46,9 +46,12 @@ WiFi 485 网关 + 轮询采集节点：一台 ESP32-C3 SuperMini 同时提供三
 |---|---|---|
 | ① | ESP-IDF C 版本（`c3-modbus485-node/`，保留备查） | 逻辑正确但迭代成本高 |
 | ② | 把 IDF 逻辑做"必要功能"移植 | 放弃 |
-| ③ | **直接用 MicroPython + asyncio 协程**（`mp_main.py`，当前正式固件） | 单文件、在线更新、AI 可生成模块 |
+| ③ | **直接用 MicroPython + asyncio 协程**（`mp_main.py` 固件 + `index.html` 界面，当前正式版） | 固件与 UI 分离、在线更新、AI 可生成模块 |
 
 ### 2.2 运行时架构（mp_main.py，单文件 ~35KB）
+
+固件 `mp_main.py`（~29KB）与界面 `index.html` 分离：UI 文件在**开机时一次性读入内存**（版本配对、无每请求 I/O），
+文件缺失时自动启用内置降级页（含上传表单可自救）。Python 字符串转义问题从此不存在，JS 可独立校验。
 
 `asyncio.run(main())` 启动四个协程，全部通过 `mb_lock`（asyncio.Lock）互斥访问 485：
 
@@ -206,6 +209,8 @@ python pc_modbus_master.py coils/din/wcoil ... # 线圈/离散量/写线圈
 1. WebUI「在线上传程序」选文件，保存名填 `main.py` → 上传
 2. 点「重启节点」（或 POST /reboot）
 
+> 改界面只需上传 `index.html` 后重启；改固件逻辑上传 `main.py`。两者都上传后再重启一次即可。
+
 命令行等价：
 
 ```bash
@@ -245,7 +250,8 @@ python -m mpremote connect COM42 reset
 
 | 文件 | 说明 |
 |---|---|
-| `mp_main.py` | 正式固件（单文件：驱动+协议+四个协程+WebUI） |
+| `mp_main.py` | 正式固件（驱动+协议+四协程+HTTP 服务） |
+| `index.html` | WebUI 界面（上传到节点 flash 根目录，开机读入） |
 | `task_template.py` | AI 生成自定义协程的模板（含约定注释） |
 | `extra_demo.py` | 模板示例任务 |
 | `modbus_slave_sim.py` | PC Modbus RTU 从机仿真器 |

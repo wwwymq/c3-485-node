@@ -513,178 +513,38 @@ async def _pt_loop():
 
 
 # ---- WebUI ----
-HTML = """<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>485 Node</title><style>
-body{font-family:system-ui,sans-serif;margin:0;background:#f4f5f7;color:#222}
-.card{background:#fff;border-radius:10px;margin:14px;padding:14px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
-h2{margin:4px 0 10px;font-size:17px}
-table{border-collapse:collapse;width:100%;font-size:13px}
-th,td{border:1px solid #ddd;padding:5px 7px;text-align:left}
-th{background:#f0f2f5}
-.badge{padding:2px 8px;border-radius:10px;font-size:12px;color:#fff}
-.on{background:#2e9e5b}.off{background:#c0392b}
-button,input,textarea,select{font-size:13px;padding:5px 8px;margin:2px;border:1px solid #ccc;border-radius:6px}
-button{background:#3478f6;color:#fff;border:none;cursor:pointer}
-button.red{background:#c0392b}
-textarea{width:100%;height:150px;font-family:monospace}
-input.t{padding:3px 5px;width:64px}input.t.w{width:100px}
-#tasks th,#tasks td{padding:4px 4px}
-#tasks input.t{width:50px;padding:3px 3px}#tasks input.t.w{width:86px}
-#tasks select{padding:3px 3px}
-.scroll{overflow-x:auto}
-#log{font-size:12px;color:#666;margin-top:6px;white-space:pre-wrap}
-</style></head><body>
-<div class="card"><h2>ESP32-C3 Modbus 485 节点 <span id="mqtt" class="badge off">-</span>
-<span id="pt" class="badge off">502</span></h2>
-<div id="status">-</div></div>
-<div class="card"><h2>485 通信参数 <span id="uartcur" style="font-size:12px;color:#666;font-weight:normal"></span></h2>
-<table width="100%"><tr><th>波特率</th><th>数据位</th><th>校验</th><th>停止位</th><th style="text-align:right">操作</th></tr>
-<tr><td><input id="baud" type="number" min="300" max="1000000" step="1" value="9600" style="width:110px"></td>
-<td><select id="bits"><option selected>8</option><option>7</option><option>9</option></select></td>
-<td><select id="parity"><option selected>N</option><option>E</option><option>O</option></select></td>
-<td><select id="stop"><option selected>1</option><option>2</option></select></td>
-<td style="text-align:right"><button onclick="saveUart()">应用（立即生效）</button></td></tr></table></div>
-<div class="card"><h2>轮询数值</h2><table id="polls"><tr><th>任务</th><th>寄存器值</th><th>状态</th><th>更新(s)</th></tr></table></div>
-<div class="card"><h2>轮询任务</h2>
-<div class="scroll"><table id="tasks"></table></div>
-<div id="funcinfo" style="margin-top:6px;font-size:12px;color:#666"></div>
-<div style="margin-top:8px">
-<button onclick="addTask()">添加任务</button>
-<button onclick="saveTasks()">保存任务</button>
-<button class="red" onclick="reboot()">重启节点</button></div></div>
-<div class="card"><h2>协程管理</h2>
-<table id="coros" width="100%"></table>
-<div style="margin-top:8px;font-size:12px;color:#666">可用模块（上传 .py 后可启动，模板参考 task_template.py）</div>
-<table id="files" width="100%"></table></div>
-<div class="card"><h2>在线上传程序</h2>
-<input type="file" id="file">
-<br>保存为: <input id="fname" placeholder="main.py / xxx.py">
-<button onclick="upload()">上传</button>
-<div id="log"></div></div>
+# UI in separate index.html on flash, loaded once at boot (version-paired).
+# Missing file -> minimal fallback page with upload form for self-recovery.
+FALLBACK_HTML = ("""<!DOCTYPE html><html><head><meta charset="utf-8"><title>485 Node</title></head><body>
+<h2>index.html missing</h2>
+<p>Firmware is running. Upload the UI file to recover:</p>
+<input type="file" id="f"><br><br>
+<button onclick="up()">Upload index.html then reboot</button>
+<div id="m"></div>
 <script>
-const $=id=>document.getElementById(id);
-function log(m){$("log").textContent=m;}
-async function refresh(){
-  try{
-    const r=await fetch('/api/state');const s=await r.json();
-    $("mqtt").textContent="MQTT "+s.mqtt;$("mqtt").className="badge "+(s.mqtt=="connected"?"on":"off");
-    $("pt").textContent=s.pt?"502 透传中":"502 空闲";$("pt").className="badge "+(s.pt?"on":"off");
-    $("status").innerHTML="WiFi "+(s.wifi?"已连接":"离线")+" | IP "+(s.ip||"-")+
-      " | 运行 "+s.uptime_s+"s | 内存 "+(s.mem_total/1024).toFixed(0)+"KB 用 "+s.mem_pct+"%"+
-      " (剩 "+(s.mem_free/1024).toFixed(0)+"KB)";
-    const u=s.uart||{};
-    $("uartcur").textContent="当前: "+(u.baud||9600)+" "+(u.bits||8)+(u.parity||"N")+(u.stop||1);
-    if(u.baud)$("baud").value=u.baud;
-    if(u.bits)$("bits").value=u.bits;
-    if(u.parity)$("parity").value=u.parity;
-    if(u.stop)$("stop").value=u.stop;
-    let h="";
-    for(const k in s.polls){const p=s.polls[k];
-      h+="<tr><td>"+k+"</td><td>"+(p.regs?p.regs.join(", "):"-")+"</td><td>"+
-      (p.paused?"暂停":p.stopped?"已停止":p.ok?"正常":"失败")+"</td><td>"+p.ts+"</td></tr>";}
-    if($("polls").rows.length>1)for(let i=$("polls").rows.length-1;i>0;i--)$("polls").deleteRow(i);
-    $("polls").insertAdjacentHTML("beforeend",h);
-    let ch="<tr><th>协程</th><th>类型</th><th style='text-align:right'>操作</th></tr>";
-    const run=new Set(s.coros||[]);
-    for(const c of ["mqtt","passthrough"]){
-      const on=run.has(c);
-      ch+="<tr><td>"+c+"</td><td>内置</td><td style='text-align:right'>"+
-        (on?"<button data-action='stop' data-name='"+c+"'>停止</button>":"<span style='color:#999'>已停止 </span><button data-action='start' data-name='"+c+"'>启动</button>")+"</td></tr>";
-      run.delete(c);
-    }
-    for(const c of run){
-      let b="",tp="内置";
-      if(c.startsWith("extra/")){tp="自定义";
-        b="<button data-action='stop' data-name='"+c.slice(6)+"'>停止</button> <button data-action='restart' data-name='"+c.slice(6)+"'>重启</button>";}
-      else if(c!="web"&&c!="poll")b="<button data-action='stop' data-name='"+c+"'>停止</button>";
-      else b="<span style='color:#999'>核心</span>";
-      ch+="<tr><td>"+c+"</td><td>"+tp+"</td><td style='text-align:right'>"+b+"</td></tr>";
-    }
-    $("coros").innerHTML=ch;
-  }catch(e){}
-}
-const FUNCS=[[1,"01 读线圈"],[2,"02 读离散量"],[3,"03 读保持寄存器"],[4,"04 读输入寄存器"],
-  [5,"05 写单线圈"],[6,"06 写单寄存器"],[15,"15 写多线圈"],[16,"16 写多寄存器"]];
-function taskRow(t){
-  const cv=t.conv||{};
-  return "<tr><td><input class='t w' data-f='name' value='"+(t.name||"")+"'></td>"+
-  "<td><input class='t n' data-f='slave' type='number' value='"+(t.slave==null?1:t.slave)+"'></td>"+
-  "<td><select data-f='func'>"+FUNCS.map(function(a){return "<option value='"+a[0]+"'"+(t.func==a[0]?" selected":"")+">"+a[1]+"</option>";}).join("")+"</select></td>"+
-  "<td><input class='t n' data-f='start' type='number' value='"+(t.start==null?0:t.start)+"'></td>"+
-  "<td><input class='t n' data-f='qty' type='number' value='"+(t.qty==null?1:t.qty)+"'></td>"+
-  "<td><input class='t n' data-f='interval_ms' type='number' value='"+(t.interval_ms==null?1000:t.interval_ms)+"'></td>"+
-  "<td><input class='t' style='width:110px' data-f='value' value='"+(t.values?t.values.join(","):"")+"' placeholder='写任务用'></td>"+
-  "<td><input data-f='conv' type='checkbox'"+(cv.enable?" checked":"")+"></td>"+
-  "<td><input class='t n' data-f='scale' type='number' step='any' value='"+(cv.scale==null?"":cv.scale)+"'></td>"+
-  "<td><input class='t n' data-f='offset' type='number' step='any' value='"+(cv.offset==null?"":cv.offset)+"'></td>"+
-  "<td><input data-f='signed' type='checkbox'"+(cv.signed?" checked":"")+"></td>"+
-  "<td><input data-f='enable' type='checkbox'"+(t.enable===false?"":" checked")+"></td>"+
-  "<td><button data-action='delrow'>删</button></td></tr>";
-}
-async function loadTasks(){
-  const r=await fetch('/api/cfg');const j=await r.json();
-  let h="<tr><th>名称</th><th>从机</th><th>功能码</th><th>起始</th><th>数量</th><th>间隔ms</th><th>写入值</th><th>换算</th><th>换算×</th><th>偏置</th><th>有符号</th><th>启用</th><th>操作</th></tr>";
-  for(const t of (j.tasks||[]))h+=taskRow(t);
-  $("tasks").innerHTML=h;
-  $("funcinfo").textContent="功能码: "+FUNCS.map(a=>a[0]+"="+a[1].slice(3)).join(" / ")+
-    "；写任务(05/06)填单个值，(15/16)填逗号分隔多个值，读任务忽略；换算只对读功能码生效";}
-function addTask(){
-  $("tasks").insertAdjacentHTML("beforeend",
-    taskRow({name:"task"+($("tasks").rows.length),slave:1,func:3,start:0,qty:1,interval_ms:1000}));}
-async function saveTasks(){
-  const tasks=[];
-  for(const tr of $("tasks").rows){
-    const g=f=>tr.querySelector("[data-f='"+f+"']");
-    if(!g("name"))continue;
-    const t={name:g("name").value.trim()||"task",
-      slave:+g("slave").value||1,func:+g("func").value,
-      start:+g("start").value||0,qty:+g("qty").value||1,
-      interval_ms:+g("interval_ms").value||1000};
-    const sc=g("scale").value.trim(),of=g("offset").value.trim();
-    const vv=g("value").value.trim();
-    if(vv!=="")t.values=vv.split(",").map(function(s){return +s.trim();});
-    const cv={enable:g("conv").checked,signed:g("signed").checked,
-      scale:sc===""?1:+sc,offset:of===""?0:+of};
-    if(cv.enable||cv.signed||sc!==""||of!=="")t.conv=cv;  // signed 等勾选状态始终保留
-    if(!g("enable").checked)t.enable=false;
-    tasks.push(t);
-  }
-  const r0=await fetch('/api/cfg');const j=await r0.json();
-  j.tasks=tasks;
-  const r=await fetch('/config',{method:'POST',body:JSON.stringify(j)});
-  log(await r.text());loadTasks();}
-async function saveUart(){
-  const r0=await fetch('/api/cfg');const j=await r0.json();
-  j.uart={baud:+$("baud").value||9600,bits:+$("bits").value||8,
-          parity:$("parity").value,stop:+$("stop").value};
-  const r=await fetch('/config',{method:'POST',body:JSON.stringify(j)});
-  log(await r.text());refresh();}
-async function upload(){
-  const f=$("file").files[0];const name=$("fname").value.trim();
-  if(!f||!name){log("请选择文件并填写保存名");return;}
+async function up(){
+  const f=document.getElementById("f").files[0];
+  if(!f){document.getElementById("m").textContent="choose file";return;}
   const buf=await f.arrayBuffer();
-  const r=await fetch('/upload?name='+encodeURIComponent(name),{method:'POST',body:buf});
-  log(await r.text());refresh();}
-async function coro(action,name){
-  const r=await fetch('/coro/'+action+'?name='+name,{method:'POST'});
-  log(await r.text());refresh();}
-async function loadFiles(){
-  const r=await fetch('/api/files');const fs=await r.json();
-  let h="<tr><th>模块</th><th style='text-align:right'>操作</th></tr>";
-  for(const f of fs){
-    if(f=="main.py"||f=="boot.py")continue;
-    h+="<tr><td>"+f+"</td><td style='text-align:right'><button data-action='start' data-name='"+f.slice(0,-3)+"'>启动</button></td></tr>";
-  }
-  $("files").innerHTML=h;}
-async function reboot(){if(!confirm("确定重启节点？"))return;
-  await fetch('/reboot',{method:'POST'});log("重启中...");}
-refresh();setInterval(refresh,3000);loadTasks();loadFiles();
-document.addEventListener("click",function(e){const b=e.target.closest("button[data-action]");if(!b)return;
-  const a=b.getAttribute("data-action");
-  if(a==="delrow"){b.closest("tr").remove();return;}
-  coro(a,b.getAttribute("data-name"));});
-</script></body></html>"""
+  const r=await fetch("/upload?name=index.html",{method:"POST",body:buf});
+  document.getElementById("m").textContent=await r.text();
+  await new Promise(function(res){setTimeout(res,800);});
+  await fetch("/reboot",{method:"POST"});
+  document.getElementById("m").textContent="rebooting...";
+}
+</script></body></html>""")
+
+
+def load_html():
+    try:
+        with open("index.html") as f:
+            return f.read()
+    except Exception:
+        print("web: index.html missing, fallback page active")
+        return FALLBACK_HTML
+
+
+HTML = load_html()
 
 
 def http_resp(code, ctype, body):
