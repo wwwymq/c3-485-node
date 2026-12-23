@@ -130,6 +130,7 @@ WiFi 485 网关 + 轮询采集节点：一台 ESP32-C3 SuperMini 同时提供三
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
+| GET | `/help`（同 `/api/help`） | **AI/机器可读自助操作说明**（text/plain）：全部接口、任务字段、MQTT 命令格式、TCP502 用法、AI 操作守则。陌生会话访问此地址即可了解设备 |
 | GET | `/api/state` | 运行状态：wifi/ip/uptime/mqtt/pt/mem/polls/coros/services/extras |
 | GET | `/api/cfg` | 完整配置（config.json 内容） |
 | GET | `/api/files` | flash 上 `.py` 文件列表 |

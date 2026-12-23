@@ -669,6 +669,60 @@ def load_html():
 HTML = load_html()
 
 
+HELP_TEXT = """\
+================================================================
+ ESP32-C3 Modbus RTU 485 node - self-service manual (AI-readable)
+================================================================
+hardware: ESP32-C3 SuperMini + MAX485, WiFi LAN node
+firmware: MicroPython v1.29, main.py, coros: web/mqtt/poll/passthrough
+access  : http://<ip>:80 (WebUI) | TCP :502 (Modbus passthrough) | MQTT pub+sub
+485 bus : Modbus RTU 9600 8N1 (configurable), typical slave: recorder slave=1
+
+---- HTTP API ----
+GET  /                    WebUI page (HTML: tasks/uart/mqtt editor)
+GET  /help                this manual
+GET  /api/state           status JSON: wifi/ip/uptime/mqtt/mem/uart/polls/
+                          coros/extras/task_names
+GET  /api/files           .py filename list in flash root (names only)
+GET  /api/cfg             full config JSON (tasks/uart/services/extras/mqtt)
+POST /config              replace whole config + hot apply; body=full JSON,
+                          MUST contain tasks array (dangerous: overwrites all)
+POST /coro/start?name=X   start service/extra (mqtt|passthrough|<module>)
+POST /coro/stop?name=X    stop (web/poll are protected core coros)
+POST /coro/restart?name=X reload extra module code and restart it
+POST /upload?name=X       upload file to flash root, body=raw bytes (dangerous)
+POST /reboot              soft reboot
+
+---- poll tasks (poll coro, driven by config.tasks) ----
+task: {"name":"rec_meas","slave":1,"func":4,"start":0,"qty":4,
+       "interval_ms":2000,"enable":true,
+       "conv":{"enable":false,"scale":0.1,"offset":0,"signed":false}}
+func: 1 read coils | 2 read din | 3 read hold | 4 read input
+      5 write coil | 6 write reg | 15 write coils | 16 write regs
+      (writes use values[] in task def)
+results visible in GET /api/state polls[], also published to MQTT <data>/<task>
+
+---- Modbus TCP passthrough ----
+connect a standard Modbus TCP master to <ip>:502; requests are forwarded to
+the 485 bus as RTU, responses returned. Built-in polling pauses while a TCP
+client is connected, resumes on disconnect.
+
+---- MQTT (modbus/node/<mac>/...) ----
+<data>    {"regs":[...]} one topic per task
+<status>  online status
+<cmd>     downlink commands (JSON): {"action":"ping"} -> pong
+          {"action":"coro","op":"start|stop|restart","name":"mqtt"}
+<cmd>/ack command ack
+
+---- rules for AI clients ----
+1. read first: GET /api/state and /api/cfg, change nothing initially
+2. mutating calls (/config /upload /coro/stop /reboot) change device behavior;
+   /config REPLACES the whole config - always edit the /api/cfg response
+3. to read bus registers prefer TCP:502 Modbus requests, no config change
+4. there is no online file-content download; flash write path is upload only
+"""
+
+
 def http_resp(code, ctype, body):
     return ("HTTP/1.0 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
             % (code, ctype, len(body))).encode() + body
@@ -678,6 +732,8 @@ def handle_request(method, path, body):
     global CONFIG, UART_RELOAD
     if method == "GET" and (path == "/" or path.startswith("/index")):
         return http_resp("200 OK", "text/html; charset=utf-8", HTML.encode())
+    if method == "GET" and path in ("/help", "/api/help"):
+        return http_resp("200 OK", "text/plain; charset=utf-8", HELP_TEXT.encode())
     if method == "GET" and path == "/api/state":
         mem_free = gc.mem_free()
         mem_total = mem_free + gc.mem_alloc()
