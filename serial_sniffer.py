@@ -60,13 +60,20 @@ def split_frames(buf, last):
     i = 0
     while True:
         # buffer head continues the pending request's response
-        if last and i == 0 and len(buf) >= 2 and buf[0] == last[0] and (buf[1] & 0x7F) == last[1]:
-            exp = last[2]
+        # last = (req_frame, slave, func, exp)
+        if last and i == 0 and len(buf) >= 2 and buf[0] == last[1] and (buf[1] & 0x7F) == last[2]:
+            req, slave, func, exp = last
             if buf[1] & 0x80:                # exception response
                 if len(buf) >= 5:
                     frames.append(buf[:5]); i = 5; last = None
                 else:
                     return frames, buf       # partial, wait
+            elif func in (5, 6, 15, 16):
+                # echo may carry byte-reversed CRC (KSB quirk): match content
+                if len(buf) >= 8 and buf[:6] == req[:6]:
+                    frames.append(buf[:8]); i = 8; last = None
+                elif len(buf) < 8:
+                    return frames, buf
             elif len(buf) >= exp and crc_ok(buf[:exp]):
                 frames.append(buf[:exp]); i = exp; last = None
             elif len(buf) < exp and not (len(buf) >= 8 and crc_ok(buf[:8])):
@@ -76,8 +83,8 @@ def split_frames(buf, last):
         seg = buf[i:]
         if not crc_ok(seg[:8]):
             # a partial response may also start mid-buffer after noise
-            if (last and len(buf) - i >= 2 and buf[i] == last[0]
-                    and (buf[i + 1] & 0x7F) == last[1] and len(buf) - i < last[2]):
+            if (last and len(buf) - i >= 2 and buf[i] == last[1]
+                    and (buf[i + 1] & 0x7F) == last[2] and len(buf) - i < last[3]):
                 break                     # wait for the rest of it
             i += 1                        # skip glitch byte, retry
             continue
@@ -161,7 +168,7 @@ def main():
     log = open(LOG_FILE, "a", encoding="utf-8")
     print("sniffing %s @ %d (receive-only, log: %s) - Ctrl-C to stop" % (port, baud, LOG_FILE))
     buf = b""
-    last = None                              # (slave, func, exp resp len)
+    last = None                              # (req_frame, slave, func, exp)
     last_byte_seen = time.time()
     n = 0
     try:
@@ -180,7 +187,7 @@ def main():
                         qty = (f[4] << 8) | f[5]
                         if func in (5, 6):
                             qty = 1
-                        last = (slave, func, resp_len(func, qty))
+                        last = (f, slave, func, resp_len(func, qty))
             elif buf and now - last_byte_seen > 0.006:   # idle gap -> flush
                 emit(buf, log)
                 n += 1
