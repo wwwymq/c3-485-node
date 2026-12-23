@@ -40,7 +40,7 @@ input.t{padding:3px 5px;width:64px}input.t.w{width:100px}
 <button class="red" onclick="reboot()">重启节点</button></div></div>
 <div class="card"><h2>协程管理</h2>
 <table id="coros" width="100%"></table>
-<div style="margin-top:8px;font-size:12px;color:#666">可用模块（上传 .py 后可启动，模板参考 task_template.py）</div>
+<div style="margin-top:8px;font-size:12px;color:#666">可用模块（上传 .py 后管理；勾选"自启动"= 开机自动运行并写入配置；模板参考 task_template.py）</div>
 <table id="files" width="100%"></table></div>
 <div class="card"><h2>在线上传程序</h2>
 <input type="file" id="file">
@@ -80,7 +80,7 @@ async function refresh(){
     }
     for(const c of run){
       let b="",tp="内置";
-      if(c.startsWith("extra/")){tp="自定义";
+      if(c.startsWith("extra/")){tp="自定义"+((s.extras||[]).indexOf(c.slice(6))>=0?" · 自启动":" · 手动");
         b="<button data-action='stop' data-name='"+c.slice(6)+"'>停止</button> <button data-action='restart' data-name='"+c.slice(6)+"'>重启</button>";}
       else if(c!="web"&&c!="poll")b="<button data-action='stop' data-name='"+c+"'>停止</button>";
       else b="<span style='color:#999'>核心</span>";
@@ -156,12 +156,26 @@ async function coro(action,name){
   log(await r.text());refresh();}
 async function loadFiles(){
   const r=await fetch('/api/files');const fs=await r.json();
-  let h="<tr><th>模块</th><th style='text-align:right'>操作</th></tr>";
+  const r2=await fetch('/api/state');const st=await r2.json();
+  const run=new Set(st.coros||[]);
+  const ex=new Set(st.extras||[]);
+  let h="<tr><th>模块</th><th>状态</th><th>自启动</th><th style='text-align:right'>操作</th></tr>";
   for(const f of fs){
     if(f=="main.py"||f=="boot.py")continue;
-    h+="<tr><td>"+f+"</td><td style='text-align:right'><button data-action='start' data-name='"+f.slice(0,-3)+"'>启动</button></td></tr>";
+    const m=f.slice(0,-3), on=run.has("extra/"+m), auto=ex.has(m);
+    h+="<tr><td>"+m+"</td><td>"+(on?"<span style='color:#2e9e5b'>运行中</span>":"<span style='color:#999'>已停止</span>")+
+    "</td><td><input type='checkbox' data-auto='"+m+"'"+(auto?" checked":"")+"></td>"+
+    "<td style='text-align:right'>"+(on?"<button data-action='restart' data-name='"+m+"'>重启</button>":"<button data-action='start' data-name='"+m+"'>启动</button>")+"</td></tr>";
   }
   $("files").innerHTML=h;}
+async function setAuto(m,on){
+  const r0=await fetch('/api/cfg');const j=await r0.json();
+  let ex=j.extras||[];
+  if(on){if(ex.indexOf(m)<0)ex.push(m);}
+  else ex=ex.filter(function(x){return x!==m;});
+  j.extras=ex;
+  const r=await fetch('/config',{method:'POST',body:JSON.stringify(j)});
+  log(await r.text());loadFiles();refresh();}
 async function reboot(){if(!confirm("确定重启节点？"))return;
   await fetch('/reboot',{method:'POST'});log("重启中...");}
 refresh();setInterval(refresh,3000);loadTasks();loadFiles();
@@ -169,4 +183,6 @@ document.addEventListener("click",function(e){const b=e.target.closest("button[d
   const a=b.getAttribute("data-action");
   if(a==="delrow"){b.closest("tr").remove();return;}
   coro(a,b.getAttribute("data-name"));});
+document.addEventListener("change",function(e){const c=e.target.closest("input[data-auto]");if(!c)return;
+  setAuto(c.getAttribute("data-auto"),c.checked);});
 </script></body></html>
