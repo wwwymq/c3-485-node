@@ -140,10 +140,21 @@ WiFi 485 网关 + 轮询采集节点：一台 ESP32-C3 SuperMini 同时提供三
 
 ### 4.3 MQTT 接口
 
-| Topic | 载荷 | 说明 |
-|---|---|---|
-| `modbus/node/<mac>/data/<任务名>` | `{"regs":[v1,v2,...]}` | 每个轮询任务一个 topic，已换算后的值 |
-| `modbus/node/<mac>/status` | `{"online":true}` | 在线状态（遗嘱/上线通知） |
+| Topic | 方向 | 载荷 | 说明 |
+|---|---|---|---|
+| `modbus/node/<mac>/data/<任务名>` | 发布 | `{"regs":[v1,v2,...]}` | 每个轮询任务一个 topic，已换算后的值 |
+| `modbus/node/<mac>/status` | 发布 | `{"online":true}` | 在线状态 |
+| `modbus/node/<mac>/cmd` | **订阅** | JSON 文本或纯文本 | 远程命令；回执发布至 `cmd/ack` |
+
+**cmd 命令格式**（QoS0，重连后自动重新订阅）：
+
+- `{"action":"ping"}` → 回执 `pong`
+- 纯文本 → 回执 `echo:<原文>`
+- `{"action":"coro","op":"start|stop|restart","name":"xxx"}` → 启停/重启内置服务（mqtt/passthrough）
+  或自定义协程（extras 清单同步持久化），回执执行结果
+
+本机测试工具：`python mqtt_test_client.py roundtrip modbus/node/<mac>/cmd '{"action":"ping"}'`
+（零依赖原始 socket 客户端，支持 pub / sub / roundtrip 三种模式）
 
 看板通过 WebSocket(9001) 订阅 `modbus/node/#` 实时刷新 + 历史曲线。
 节点控制台的「MQTT 发布绑定」卡片实时列出全部绑定关系：

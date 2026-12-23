@@ -93,6 +93,7 @@ async function refresh(){
     $("mqcur").textContent="连接状态: "+s.mqtt;
     let mb="<tr><th>来源</th><th>方向</th><th>Topic</th><th>载荷 / 说明</th></tr>";
     mb+="<tr><td>系统</td><td>发布</td><td>"+(s.mq_status||"-")+"</td><td>{\"online\":true} 上线通知</td></tr>";
+    mb+="<tr><td>系统</td><td>订阅</td><td>"+(s.mq_cmd||"-")+"</td><td>JSON 命令（ping/coro），回执 → cmd/ack</td></tr>";
     const tn=new Set(s.task_names||[]);
     for(const k in (s.polls||{})){
       const p=s.polls[k], src=tn.has(k)?"任务 "+k:"数据项 "+k+"（协程写入）";

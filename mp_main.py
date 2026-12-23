@@ -328,9 +328,71 @@ print("wifi:", w.isconnected(), w.ifconfig()[0])
 mac = "".join("%02x" % b for b in w.config("mac"))
 topic = "%s/%s/data" % (MQ_PREFIX, mac)
 stopic = "%s/%s/status" % (MQ_PREFIX, mac)
+cmd_topic = "%s/%s/cmd" % (MQ_PREFIX, mac)
 
 
-# ---- tasks ----
+# ---- shared state ----
+state = {"polls": {}}
+mq_state = "init"
+sock = None
+rbuf = b""              # incoming MQTT packets buffer (subscription handling)
+
+
+def mqtt_cmd(payload):
+    """dispatch a command received on cmd_topic; ack on cmd_topic/ack"""
+    res = "echo:" + payload
+    try:
+        try:
+            o = json.loads(payload)
+        except Exception:
+            o = None                     # non-JSON payload -> plain echo
+        if isinstance(o, dict):
+            act = o.get("action")
+            if act == "ping":
+                res = "pong"
+            elif act == "coro":
+                op, name = o.get("op"), str(o.get("name", ""))
+                _safe = all(c in "0123456789abcdefghijklmnopqrstuvwxyz"
+                            "ABCDEFGHIJKLMNOPQRSTUVWXYZ_" for c in name)
+                if not name or (name not in ("mqtt", "passthrough") and not _safe):
+                    res = "bad name"
+                elif op == "start":
+                    if name in ("mqtt", "passthrough"):
+                        CONFIG.setdefault("services", {})[name] = True
+                        save_cfg(CONFIG)
+                        apply_services()
+                    else:
+                        if name not in (CONFIG.get("extras") or []):
+                            CONFIG.setdefault("extras", []).append(name)
+                        save_cfg(CONFIG)
+                        spawn_extra(name)
+                    res = name + ": started"
+                elif op == "stop":
+                    if name in ("mqtt", "passthrough"):
+                        CONFIG.setdefault("services", {})[name] = False
+                        save_cfg(CONFIG)
+                        apply_services()
+                    else:
+                        if name in (CONFIG.get("extras") or []):
+                            CONFIG["extras"].remove(name)
+                        save_cfg(CONFIG)
+                        kill("extra/" + name)
+                    res = name + ": stopped"
+                elif op == "restart":
+                    if name in ("mqtt", "passthrough"):
+                        kill(name)
+                        apply_services()
+                    else:
+                        restart_extra(name)
+                    res = name + ": restarted"
+                else:
+                    res = "bad op"
+    except Exception as e:
+        res = "err: %s" % e
+    print("mqtt: cmd ->", res)
+    mq_pub(cmd_topic + "/ack", res)
+
+
 async def mqtt_task():
     global sock, mq_state
     try:
@@ -369,10 +431,14 @@ async def _mqtt_loop():
                     raise OSError("connack " + ack.hex())
                 s.settimeout(0.05)
                 sock = s
+                rbuf = b""
                 mq_state = "connected"
+                sub = struct.pack(">H", 1) + struct.pack(">H", len(cmd_topic)) \
+                    + cmd_topic.encode() + b"\x00"
+                s.send(b"\x82" + enc_len(len(sub)) + sub)   # SUBSCRIBE cmd, QoS0
                 mq_pub(stopic, '{"online":true}')
                 last_ping = time.ticks_ms()
-                print("mqtt: connected")
+                print("mqtt: connected, subscribed", cmd_topic)
             except OSError as e:
                 print("mqtt: connect fail", e)
                 try:
@@ -395,11 +461,61 @@ async def _mqtt_loop():
                 sock = None
                 mq_state = "reconnecting"
                 continue
-        try:                              # drain PINGRESP etc.
-            while sock.recv(64):
-                pass
-        except OSError:
-            pass
+        # read incoming MQTT packets: PINGRESP, SUBACK, PUBLISH (cmd)
+        while True:
+            if len(rbuf) < 2:
+                break
+            b0 = rbuf[0]
+            rl = 0
+            mult = 1
+            i = 1
+            ok = False
+            while i < len(rbuf) and i < 5:
+                bb = rbuf[i]
+                rl += (bb & 0x7F) * mult
+                mult *= 128
+                i += 1
+                if not (bb & 0x80):
+                    ok = True
+                    break
+            if not ok or len(rbuf) < i + rl:
+                break
+            body = rbuf[i:i + rl]
+            rbuf = rbuf[i + rl:]
+            typ = b0 >> 4
+            if typ == 3 and (b0 & 0x0F) == 0 and len(body) > 2:   # PUBLISH QoS0
+                tl = (body[0] << 8) | body[1]
+                if 2 + tl <= len(body):
+                    tpx = body[2:2 + tl].decode()
+                    plx = body[2 + tl:]
+                    if tpx == cmd_topic:
+                        try:
+                            mqtt_cmd(plx.decode())
+                        except Exception as e:
+                            print("mqtt: cmd err", e)
+        got = False
+        try:
+            while True:
+                d = sock.recv(256)
+                if d:
+                    rbuf += d
+                    got = True
+                else:
+                    raise OSError(0)          # peer closed
+        except OSError as e:
+            code = e.args[0] if e.args else 0
+            if code != 11 and code != 110:    # not EAGAIN/timeout
+                print("mqtt: recv fail", code)
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+                sock = None
+                rbuf = b""
+                mq_state = "reconnecting"
+                continue
+        if got:
+            await asyncio.sleep_ms(50)        # drain bursts quickly
         await asyncio.sleep(1)
 
 
@@ -569,7 +685,7 @@ def handle_request(method, path, body):
               "coros": sorted(TASKS.keys()),
               "services": CONFIG.get("services") or {},
               "extras": CONFIG.get("extras") or [],
-              "mq_data": topic, "mq_status": stopic,
+              "mq_data": topic, "mq_status": stopic, "mq_cmd": cmd_topic,
               "task_names": [str(t.get("name", "task")) for t in (CONFIG.get("tasks") or [])]}
         return http_resp("200 OK", "application/json", json.dumps(st))
     if method == "GET" and path == "/api/files":
