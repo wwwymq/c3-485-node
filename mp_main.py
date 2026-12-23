@@ -509,9 +509,10 @@ textarea{width:100%;height:150px;font-family:monospace}
 <button onclick="saveCfg()">保存配置</button>
 <button onclick="loadCfg()">重新加载</button>
 <button class="red" onclick="reboot()">重启节点</button></div>
-<div class="card"><h2>协程管理</h2><div id="coros" style="font-size:13px;line-height:1.9"></div>
+<div class="card"><h2>协程管理</h2>
+<table id="coros" width="100%"></table>
 <div style="margin-top:8px;font-size:12px;color:#666">可用模块（上传 .py 后可启动，模板参考 task_template.py）</div>
-<div id="files" style="font-size:13px;line-height:1.9"></div></div>
+<table id="files" width="100%"></table></div>
 <div class="card"><h2>在线上传程序</h2>
 <input type="file" id="file">
 <br>保存为: <input id="fname" placeholder="main.py / xxx.py">
@@ -536,12 +537,14 @@ async function refresh(){
       (p.paused?"暂停":p.stopped?"已停止":p.ok?"正常":"失败")+"</td><td>"+p.ts+"</td></tr>";}
     if($("polls").rows.length>1)for(let i=$("polls").rows.length-1;i>0;i--)$("polls").deleteRow(i);
     $("polls").insertAdjacentHTML("beforeend",h);
-    let ch="";
+    let ch="<tr><th>协程</th><th>类型</th><th style='text-align:right'>操作</th></tr>";
     for(const c of (s.coros||[])){
-      let b="";
-      if(c.startsWith("extra/"))b="<button onclick=&quot;coro('stop','"+c.slice(6)+"')&quot;>停止</button><button onclick=&quot;coro('restart','"+c.slice(6)+"')&quot;>重启</button>";
-      else if(c!="web"&&c!="poll")b="<button onclick=&quot;coro('stop','"+c+"')&quot;>停止</button>";
-      ch+="<div>"+c+" "+b+"</div>";
+      let b="",tp="内置";
+      if(c.startsWith("extra/")){tp="自定义";
+        b="<button data-action='stop' data-name='"+c.slice(6)+"'>停止</button> <button data-action='restart' data-name='"+c.slice(6)+"'>重启</button>";}
+      else if(c!="web"&&c!="poll")b="<button data-action='stop' data-name='"+c+"'>停止</button>";
+      else b="<span style='color:#999'>核心</span>";
+      ch+="<tr><td>"+c+"</td><td>"+tp+"</td><td style='text-align:right'>"+b+"</td></tr>";
     }
     $("coros").innerHTML=ch;
   }catch(e){}
@@ -568,15 +571,16 @@ async function coro(action,name){
   log(await r.text());refresh();}
 async function loadFiles(){
   const r=await fetch('/api/files');const fs=await r.json();
-  let h="";
+  let h="<tr><th>模块</th><th style='text-align:right'>操作</th></tr>";
   for(const f of fs){
     if(f=="main.py"||f=="boot.py")continue;
-    h+="<div>"+f+" <button onclick=&quot;coro('start','"+f.slice(0,-3)+"')&quot;>启动</button></div>";
+    h+="<tr><td>"+f+"</td><td style='text-align:right'><button data-action='start' data-name='"+f.slice(0,-3)+"'>启动</button></td></tr>";
   }
-  $("files").innerHTML=h||"(无候选模块)";}
+  $("files").innerHTML=h;}
 async function reboot(){if(!confirm("确定重启节点？"))return;
   await fetch('/reboot',{method:'POST'});log("重启中...");}
 refresh();setInterval(refresh,3000);loadCfg();loadFiles();
+document.addEventListener("click",function(e){const b=e.target.closest("button[data-action]");if(!b)return;coro(b.getAttribute("data-action"),b.getAttribute("data-name"));});
 </script></body></html>"""
 
 
