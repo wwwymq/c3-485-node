@@ -146,6 +146,10 @@ WiFi 485 网关 + 轮询采集节点：一台 ESP32-C3 SuperMini 同时提供三
 | `modbus/node/<mac>/status` | `{"online":true}` | 在线状态（遗嘱/上线通知） |
 
 看板通过 WebSocket(9001) 订阅 `modbus/node/#` 实时刷新 + 历史曲线。
+节点控制台的「MQTT 发布绑定」卡片实时列出全部绑定关系：
+系统上线通知、每个轮询任务的 data topic（`{"regs":[...]}`）、
+以及自定义协程写入 `state.polls` 的数据项（标注"协程写入"，topic 显示其真实发布地址；
+纯自定义发布的协程显示"自定义 / 模块内 mq_pub() 决定"）。
 
 ### 4.4 TCP 502 透传
 

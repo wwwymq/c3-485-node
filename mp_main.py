@@ -568,7 +568,9 @@ def handle_request(method, path, body):
               "uart": CONFIG.get("uart", {}), "polls": state["polls"],
               "coros": sorted(TASKS.keys()),
               "services": CONFIG.get("services") or {},
-              "extras": CONFIG.get("extras") or []}
+              "extras": CONFIG.get("extras") or [],
+              "mq_data": topic, "mq_status": stopic,
+              "task_names": [str(t.get("name", "task")) for t in (CONFIG.get("tasks") or [])]}
         return http_resp("200 OK", "application/json", json.dumps(st))
     if method == "GET" and path == "/api/files":
         fs = [f for f in os.listdir(".") if f.endswith(".py")]

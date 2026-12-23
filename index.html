@@ -42,6 +42,9 @@ input.t{padding:3px 5px;width:64px}input.t.w{width:100px}
 <table id="coros" width="100%"></table>
 <div style="margin-top:8px;font-size:12px;color:#666">可用模块（上传 .py 后管理；勾选"自启动"= 开机自动运行并写入配置；模板参考 task_template.py）</div>
 <table id="files" width="100%"></table></div>
+<div class="card"><h2>MQTT 发布绑定 <span id="mqcur" style="font-size:12px;color:#666;font-weight:normal"></span></h2>
+<div class="scroll"><table id="mqttbind"></table></div>
+<div style="margin-top:6px;font-size:12px;color:#666">节点只发布不订阅；看板（树莓派 :8080）订阅 modbus/node/# 展示；Broker 172.16.8.103:1883，WebSocket :9001</div></div>
 <div class="card"><h2>在线上传程序</h2>
 <input type="file" id="file">
 <br>保存为: <input id="fname" placeholder="main.py / xxx.py">
@@ -87,6 +90,17 @@ async function refresh(){
       ch+="<tr><td>"+c+"</td><td>"+tp+"</td><td style='text-align:right'>"+b+"</td></tr>";
     }
     $("coros").innerHTML=ch;
+    $("mqcur").textContent="连接状态: "+s.mqtt;
+    let mb="<tr><th>来源</th><th>方向</th><th>Topic</th><th>载荷 / 说明</th></tr>";
+    mb+="<tr><td>系统</td><td>发布</td><td>"+(s.mq_status||"-")+"</td><td>{\"online\":true} 上线通知</td></tr>";
+    const tn=new Set(s.task_names||[]);
+    for(const k in (s.polls||{})){
+      const p=s.polls[k], src=tn.has(k)?"任务 "+k:"数据项 "+k+"（协程写入）";
+      mb+="<tr><td>"+src+(p.stopped?"（已停止）":p.paused?"（透传暂停）":"")+"</td><td>发布</td><td>"+
+        (s.mq_data||"-")+"/"+k+"</td><td>{\"regs\":[...]}"+"</td></tr>";}
+    for(const x of (s.extras||[])){
+      mb+="<tr><td>协程 "+x+"</td><td>发布</td><td>自定义</td><td>模块内 mq_pub() 决定</td></tr>";}
+    $("mqttbind").innerHTML=mb;
   }catch(e){}
 }
 const FUNCS=[[1,"01 读线圈"],[2,"02 读离散量"],[3,"03 读保持寄存器"],[4,"04 读输入寄存器"],
