@@ -30,6 +30,8 @@ BOOT = time.ticks_ms()
 u = UART(1, baudrate=9600, tx=5, rx=6, timeout=10, rxbuf=1024)
 de = Pin(4, Pin.OUT)
 de.value(0)
+led = Pin(8, Pin.OUT)             # onboard LED (C3 SuperMini, active-low)
+led.value(1)                      # off
 mb_lock = asyncio.Lock()
 
 
@@ -131,41 +133,45 @@ def resp_len_for(req):
 
 def mb_exchange(frame):
     """send frame on 485, collect reply; returns cleaned frame or raw bytes"""
-    u.read(300)                       # flush anything pending
-    de.value(1)
-    u.write(frame)
-    while not u.txdone():
-        pass
-    de.value(0)
-    # flush self-echo until 2ms of silence
-    last = time.ticks_ms()
-    while time.ticks_diff(time.ticks_ms(), last) < 2:
-        if u.read(64):
-            last = time.ticks_ms()
-    time.sleep_ms(30)                 # let the reply start before reading
-    want = resp_len_for(frame)
-    # window scales with frame size: ~1.1ms/byte at 9600 + margin
-    window = max(60, want * 2 + 80)
-    d = b""
-    t_last = time.ticks_ms()
-    while time.ticks_diff(time.ticks_ms(), t_last) < window:
-        c = u.read(256)
-        if c:
-            d += c
-            t_last = time.ticks_ms()
-        if len(d) >= want:
-            break
-    # strip leading bus-glitch bytes: return first CRC-valid RTU frame
-    f = frame[1]
-    for i in range(len(d) - 3):
-        if d[i + 1] == f or d[i + 1] == (f | 0x80):
-            seg = d[i:]
-            for L in range(4, len(seg) + 1):
-                fr = seg[:L]
-                c2 = fr[-2] | (fr[-1] << 8)
-                if c2 == crc16(fr[:-2]):
-                    return fr
-    return d
+    led.value(0)                      # LED on during bus transaction (active-low)
+    try:
+        u.read(300)                       # flush anything pending
+        de.value(1)
+        u.write(frame)
+        while not u.txdone():
+            pass
+        de.value(0)
+        # flush self-echo until 2ms of silence
+        last = time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), last) < 2:
+            if u.read(64):
+                last = time.ticks_ms()
+        time.sleep_ms(30)                 # let the reply start before reading
+        want = resp_len_for(frame)
+        # window scales with frame size: ~1.1ms/byte at 9600 + margin
+        window = max(60, want * 2 + 80)
+        d = b""
+        t_last = time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), t_last) < window:
+            c = u.read(256)
+            if c:
+                d += c
+                t_last = time.ticks_ms()
+            if len(d) >= want:
+                break
+        # strip leading bus-glitch bytes: return first CRC-valid RTU frame
+        f = frame[1]
+        for i in range(len(d) - 3):
+            if d[i + 1] == f or d[i + 1] == (f | 0x80):
+                seg = d[i:]
+                for L in range(4, len(seg) + 1):
+                    fr = seg[:L]
+                    c2 = fr[-2] | (fr[-1] << 8)
+                    if c2 == crc16(fr[:-2]):
+                        return fr
+        return d
+    finally:
+        led.value(1)                  # LED off when bus idle
 
 
 def parse_resp(req, d):
