@@ -539,8 +539,8 @@ async function refresh(){
     let ch="";
     for(const c of (s.coros||[])){
       let b="";
-      if(c.startsWith("extra/"))b="<button onclick=\"coro('stop','"+c.slice(6)+"')\">停止</button><button onclick=\"coro('restart','"+c.slice(6)+"')\">重启</button>";
-      else if(c!="web"&&c!="poll")b="<button onclick=\"coro('stop','"+c+"')\">停止</button>";
+      if(c.startsWith("extra/"))b="<button onclick=&quot;coro('stop','"+c.slice(6)+"')&quot;>停止</button><button onclick=&quot;coro('restart','"+c.slice(6)+"')&quot;>重启</button>";
+      else if(c!="web"&&c!="poll")b="<button onclick=&quot;coro('stop','"+c+"')&quot;>停止</button>";
       ch+="<div>"+c+" "+b+"</div>";
     }
     $("coros").innerHTML=ch;
@@ -571,7 +571,7 @@ async function loadFiles(){
   let h="";
   for(const f of fs){
     if(f=="main.py"||f=="boot.py")continue;
-    h+="<div>"+f+" <button onclick=\"coro('start','"+f.slice(0,-3)+"')\">启动</button></div>";
+    h+="<div>"+f+" <button onclick=&quot;coro('start','"+f.slice(0,-3)+"')&quot;>启动</button></div>";
   }
   $("files").innerHTML=h||"(无候选模块)";}
 async function reboot(){if(!confirm("确定重启节点？"))return;
