@@ -494,21 +494,26 @@ button{background:#3478f6;color:#fff;border:none;cursor:pointer}
 button.red{background:#c0392b}
 textarea{width:100%;height:150px;font-family:monospace}
 input.t{padding:3px 5px;width:64px}input.t.w{width:100px}
+#tasks th,#tasks td{padding:4px 4px}
+#tasks input.t{width:50px;padding:3px 3px}#tasks input.t.w{width:86px}
+#tasks select{padding:3px 3px}
+.scroll{overflow-x:auto}
 #log{font-size:12px;color:#666;margin-top:6px;white-space:pre-wrap}
 </style></head><body>
 <div class="card"><h2>ESP32-C3 Modbus 485 节点 <span id="mqtt" class="badge off">-</span>
 <span id="pt" class="badge off">502</span></h2>
 <div id="status">-</div></div>
 <div class="card"><h2>485 通信参数 <span id="uartcur" style="font-size:12px;color:#666;font-weight:normal"></span></h2>
-波特率 <select id="baud">
+<table width="100%"><tr><th>波特率</th><th>校验</th><th>停止位</th><th style="text-align:right">操作</th></tr>
+<tr><td><select id="baud">
 <option>1200</option><option>2400</option><option>4800</option><option selected>9600</option>
-<option>19200</option><option>38400</option><option>57600</option><option>115200</option></select>
-校验 <select id="parity"><option selected>N</option><option>E</option><option>O</option></select>
-停止位 <select id="stop"><option selected>1</option><option>2</option></select>
-<button onclick="saveUart()">应用（立即生效）</button></div>
+<option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></td>
+<td><select id="parity"><option selected>N</option><option>E</option><option>O</option></select></td>
+<td><select id="stop"><option selected>1</option><option>2</option></select></td>
+<td style="text-align:right"><button onclick="saveUart()">应用（立即生效）</button></td></tr></table></div>
 <div class="card"><h2>轮询数值</h2><table id="polls"><tr><th>任务</th><th>寄存器值</th><th>状态</th><th>更新(s)</th></tr></table></div>
 <div class="card"><h2>轮询任务</h2>
-<table id="tasks" width="100%"></table>
+<div class="scroll"><table id="tasks"></table></div>
 <div style="margin-top:8px">
 <button onclick="addTask()">添加任务</button>
 <button onclick="saveTasks()">保存任务</button>
