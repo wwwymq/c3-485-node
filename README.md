@@ -179,7 +179,19 @@ python pc_modbus_master.py read  1 4 0 4      # 读保持寄存器
 python pc_modbus_master.py iread 1 3 0 8      # 读输入寄存器
 python pc_modbus_master.py wreg  1 6 100 123  # 写单寄存器
 python pc_modbus_master.py coils/din/wcoil ... # 线圈/离散量/写线圈
+
+# 透传桥接 / 抓包工具 serial_tcp_bridge.py（两种模式）
+# ① TCP 抓包代理（无需驱动，立即可用）：本机软件连 localhost:5021，帧全记录
+python serial_tcp_bridge.py proxy 5021 172.16.9.160 502
+# ② 虚拟串口（需先装 com0com 空调制解调驱动，默认生成 COM3<->COM4 对）：
+#    软件打开 COM3，桥接脚本占 COM4 转发到节点
+python serial_tcp_bridge.py com COM4 172.16.9.160 502
+# 输出：时间戳 + 方向 + hex + RTU 解码（从机/功能码/寄存器数），同步写入 modbus_capture.log
 ```
+
+**虚拟串口要点**：com0com 安装后用 `setupc` 命令管理端口对
+（`setupc list` 查看、`setupc install 0 COM20 COM21` 新建一对）。
+桥接脚本对节点 TCP 断线自动重连；代理模式同一时间一个客户端（与节点透传单客户端一致）。
 
 ---
 
@@ -273,6 +285,7 @@ python -m mpremote connect COM42 reset
 | `task_template.py` | AI 生成自定义协程的模板（含约定注释） |
 | `extra_demo.py` | 模板示例任务 |
 | `modbus_slave_sim.py` | PC Modbus RTU 从机仿真器 |
+| `serial_tcp_bridge.py` | 透传桥接/抓包：TCP 抓包代理（免驱动）与 com0com 虚拟串口两种模式 |
 | `pc_modbus_master.py` | 本地透传主站工具（TCP 502） |
 | `dashboard.html`(+js) | 车间 MQTT 看板（树莓派 :8080） |
 | `mp_c3.bin` | MicroPython v1.29.0 底层固件 |
