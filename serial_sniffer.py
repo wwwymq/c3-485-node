@@ -63,10 +63,45 @@ def decode(f, last_req):
     return "slave %d %s len=%d" % (slave, name, len(f))
 
 
+def crc_ok(f):
+    if len(f) < 4:
+        return False
+    return (f[-2] | (f[-1] << 8)) == crc16(f[:-2])
+
+
+RESP_LEN = {1: None, 2: None, 3: None, 4: None, 5: 8, 6: 8, 15: 8, 16: 8}
+
+
+def split_frames(buf):
+    """greedy RTU splitter: request (CRC-valid, 8B) + expected response length.
+    returns (frames, remainder)"""
+    frames = []
+    i = 0
+    while True:
+        seg = buf[i:]
+        if len(seg) < 8 or not crc_ok(seg[:8]):
+            break
+        func = seg[1] & 0x7F
+        if func in (1, 2, 3, 4):
+            qty = (seg[4] << 8) | seg[5]
+            # resp: slave+func+count+payload+crc
+            exp = (5 + 2 * qty) if func in (3, 4) else (5 + (qty + 7) // 8)
+            # exception response (5 bytes)
+            if len(seg) >= 13 and seg[8] == (seg[1] | 0x80) and crc_ok(seg[8:13]):
+                frames.append(seg[:13]); i += 13; continue
+            if len(seg) < 8 + exp:
+                break
+            frames.append(seg[:8 + exp]); i += 8 + exp; continue
+        if func in (5, 6, 15, 16):
+            frames.append(seg[:8]); i += 8; continue
+        break
+    return frames, buf[i:]
+
+
 def main():
     port = sys.argv[1] if len(sys.argv) > 1 else "COM43"
     baud = int(sys.argv[2]) if len(sys.argv) > 2 else 9600
-    s = serial.Serial(port, baud, timeout=0.02)
+    s = serial.Serial(port, baud, timeout=0.006)   # ~3.5 chars @9600 = 3.6ms
     log = open(LOG_FILE, "a", encoding="utf-8")
     print("sniffing %s @ %d (receive-only, log: %s) - Ctrl-C to stop" % (port, baud, LOG_FILE))
     buf = b""
@@ -79,17 +114,25 @@ def main():
             if chunk:
                 buf += chunk
                 last = now
-            elif buf and now - last > 0.02:     # 20ms idle = frame gap
-                ts = time.strftime("%H:%M:%S") + ".%03d" % (now % 1 * 1000)
-                hexs = " ".join("%02x" % b for b in buf)
-                line = "%s  %s\n      %s" % (ts, hexs, decode(buf, None))
-                print(line)
-                log.write(line + "\n")
-                log.flush()
-                buf = b""
+                fs, buf = split_frames(buf)
+                for f in fs:
+                    emit(f, log)
+                    n += 1
+            elif buf and now - last > 0.006:    # idle gap -> flush remainder
+                emit(buf, log)
                 n += 1
+                buf = b""
     except KeyboardInterrupt:
         print("\nstopped, %d frames logged" % n)
+
+
+def emit(f, log):
+    ts = time.strftime("%H:%M:%S") + ".%03d" % (time.time() % 1 * 1000)
+    hexs = " ".join("%02x" % b for b in f)
+    print("%s  %s" % (ts, hexs))
+    print("      %s" % decode(f, None))
+    log.write("%s  %s\n      %s\n" % (ts, hexs, decode(f, None)))
+    log.flush()
 
 
 if __name__ == "__main__":
