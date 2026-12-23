@@ -158,23 +158,25 @@ def parse_resp(req, d):
 
 
 def conv_regs(t, regs):
-    """per-task data conversion: scale / offset / signed"""
+    """per-task data conversion: signed always applies; scale/offset gated by conv.enable"""
     cv = t.get("conv") or {}
-    if not cv:
-        return regs
+    signed = cv.get("signed", False)
+    do_cv = bool(cv) and cv.get("enable", True)   # legacy conv without enable -> on
     scale = cv.get("scale", 1)
     off = cv.get("offset", 0)
-    signed = cv.get("signed", False)
     out = []
     for v in regs:
         if signed:
             v = v - 65536 if v >= 32768 else v
-        x = v * scale + off
-        if isinstance(x, float):
-            x = round(x, 3)
-            if x == int(x):
-                x = int(x)
-        out.append(x)
+        if do_cv:
+            x = v * scale + off
+            if isinstance(x, float):
+                x = round(x, 3)
+                if x == int(x):
+                    x = int(x)
+            out.append(x)
+        else:
+            out.append(v)
     return out
 
 
@@ -497,7 +499,6 @@ input.t{padding:3px 5px;width:64px}input.t.w{width:100px}
 <div class="card"><h2>ESP32-C3 Modbus 485 节点 <span id="mqtt" class="badge off">-</span>
 <span id="pt" class="badge off">502</span></h2>
 <div id="status">-</div></div>
-<div class="card"><h2>轮询数值</h2><table id="polls"><tr><th>任务</th><th>寄存器值</th><th>状态</th><th>更新(s)</th></tr></table></div>
 <div class="card"><h2>485 通信参数 <span id="uartcur" style="font-size:12px;color:#666;font-weight:normal"></span></h2>
 波特率 <select id="baud">
 <option>1200</option><option>2400</option><option>4800</option><option selected>9600</option>
@@ -505,11 +506,13 @@ input.t{padding:3px 5px;width:64px}input.t.w{width:100px}
 校验 <select id="parity"><option selected>N</option><option>E</option><option>O</option></select>
 停止位 <select id="stop"><option selected>1</option><option>2</option></select>
 <button onclick="saveUart()">应用（立即生效）</button></div>
+<div class="card"><h2>轮询数值</h2><table id="polls"><tr><th>任务</th><th>寄存器值</th><th>状态</th><th>更新(s)</th></tr></table></div>
 <div class="card"><h2>轮询任务</h2>
 <table id="tasks" width="100%"></table>
+<div style="margin-top:8px">
 <button onclick="addTask()">添加任务</button>
 <button onclick="saveTasks()">保存任务</button>
-<button class="red" onclick="reboot()">重启节点</button></div>
+<button class="red" onclick="reboot()">重启节点</button></div></div>
 <div class="card"><h2>协程管理</h2>
 <table id="coros" width="100%"></table>
 <div style="margin-top:8px;font-size:12px;color:#666">可用模块（上传 .py 后可启动，模板参考 task_template.py）</div>
@@ -565,14 +568,16 @@ function taskRow(t){
   "<td><input class='t n' data-f='start' type='number' value='"+(t.start==null?0:t.start)+"'></td>"+
   "<td><input class='t n' data-f='qty' type='number' value='"+(t.qty==null?1:t.qty)+"'></td>"+
   "<td><input class='t n' data-f='interval_ms' type='number' value='"+(t.interval_ms==null?1000:t.interval_ms)+"'></td>"+
-  "<td><input class='t n' data-f='scale' type='number' step='any' value='"+(cv.scale==null?"":cv.scale)+"' placeholder='原值'></td>"+
+  "<td><input data-f='conv' type='checkbox'"+(cv.enable?" checked":"")+"></td>"+
+  "<td><input class='t n' data-f='scale' type='number' step='any' value='"+(cv.scale==null?"":cv.scale)+"'></td>"+
+  "<td><input class='t n' data-f='offset' type='number' step='any' value='"+(cv.offset==null?"":cv.offset)+"'></td>"+
   "<td><input data-f='signed' type='checkbox'"+(cv.signed?" checked":"")+"></td>"+
   "<td><input data-f='enable' type='checkbox'"+(t.enable===false?"":" checked")+"></td>"+
   "<td><button data-action='delrow'>删</button></td></tr>";
 }
 async function loadTasks(){
   const r=await fetch('/api/cfg');const j=await r.json();
-  let h="<tr><th>名称</th><th>从机</th><th>功能码</th><th>起始</th><th>数量</th><th>间隔ms</th><th>换算×</th><th>有符号</th><th>启用</th><th>操作</th></tr>";
+  let h="<tr><th>名称</th><th>从机</th><th>功能码</th><th>起始</th><th>数量</th><th>间隔ms</th><th>换算</th><th>换算×</th><th>偏置</th><th>有符号</th><th>启用</th><th>操作</th></tr>";
   for(const t of (j.tasks||[]))h+=taskRow(t);
   $("tasks").innerHTML=h;}
 function addTask(){
@@ -587,8 +592,10 @@ async function saveTasks(){
       slave:+g("slave").value||1,func:+g("func").value,
       start:+g("start").value||0,qty:+g("qty").value||1,
       interval_ms:+g("interval_ms").value||1000};
-    const sc=g("scale").value.trim();
-    if(sc!==""||g("signed").checked)t.conv={scale:sc===""?1:+sc,signed:g("signed").checked};
+    const sc=g("scale").value.trim(),of=g("offset").value.trim();
+    const cv={enable:g("conv").checked,signed:g("signed").checked,
+      scale:sc===""?1:+sc,offset:of===""?0:+of};
+    if(cv.enable||cv.signed||sc!==""||of!=="")t.conv=cv;  // signed 等勾选状态始终保留
     if(!g("enable").checked)t.enable=false;
     tasks.push(t);
   }
@@ -750,32 +757,41 @@ async def web_task():
     print("web: listening on", WEB_PORT)
     c = None
     buf = b""
+    upf = None          # streaming upload: open file handle
+    upleft = 0          # bytes of body still expected
     while True:
-        if c is None:
-            try:
-                c, a = srv.accept()
-                c.setblocking(False)
-                buf = b""
-            except OSError:
-                pass
-        if c is not None:
-            chunk = None
-            try:
-                chunk = c.recv(1024)
-                if chunk:
-                    buf += chunk
-                else:
-                    raise OSError(0)
-            except OSError as e:
-                code = e.args[0] if e.args else 0
-                if code != 11:
-                    try:
-                        c.close()
-                    except OSError:
-                        pass
-                    c = None
+        try:            # catch-all: web_task must survive ANY error (incl MemoryError)
+            if c is None:
+                try:
+                    c, a = srv.accept()
+                    c.setblocking(False)
                     buf = b""
-            if c is not None and b"\r\n\r\n" in buf:
+                    upf = None
+                    upleft = 0
+                except OSError:
+                    pass
+            if c is not None:
+                chunk = None
+                try:
+                    chunk = c.recv(1024)
+                    if chunk:
+                        buf += chunk
+                    else:
+                        raise OSError(0)      # peer closed
+                except OSError as e:
+                    code = e.args[0] if e.args else 0
+                    if code != 11:            # EAGAIN = idle
+                        try:
+                            c.close()
+                        except OSError:
+                            pass
+                        c = None
+                        buf = b""
+                        upf = None
+            if c is None:
+                await asyncio.sleep_ms(20)
+                continue
+            if upf is None and b"\r\n\r\n" in buf:
                 head, rest = buf.split(b"\r\n\r\n", 1)
                 lines = head.decode().split("\r\n")
                 parts = lines[0].split(" ")
@@ -787,7 +803,31 @@ async def web_task():
                             clen = int(ln.split(":", 1)[1].strip())
                         except ValueError:
                             clen = 0
-                if len(rest) >= clen:
+                is_up = method == "POST" and path.startswith("/upload") and clen > 0
+                if is_up and clen > 512:
+                    # streaming mode: header parsed, body written straight to flash
+                    safe = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._-"
+                    name = path.split("name=")[1].split("&")[0] if "name=" in path else ""
+                    name = "".join(ch if ch in safe else "_" for ch in name)
+                    if not name or ".." in name:
+                        c.setblocking(True)
+                        try:
+                            c.send(http_resp("400 Bad Request", "text/plain", b"bad filename"))
+                        except OSError:
+                            pass
+                        try:
+                            c.close()
+                        except OSError:
+                            pass
+                        c = None
+                        buf = b""
+                    else:
+                        upf = open(name, "wb")
+                        n = min(len(rest), clen)
+                        upf.write(rest[:n])
+                        upleft = clen - n
+                        buf = rest[clen:] if len(rest) > clen else b""
+                elif len(rest) >= clen:
                     body = rest[:clen]
                     try:
                         resp = handle_request(method, path, body)
@@ -805,6 +845,43 @@ async def web_task():
                         pass
                     c = None
                     buf = b""
+            elif upf is not None and buf:
+                n = min(len(buf), upleft)
+                upf.write(buf[:n])
+                upleft -= n
+                buf = buf[n:]
+                if upleft <= 0:
+                    upf.close()
+                    upf = None
+                    gc.collect()
+                    c.setblocking(True)
+                    try:
+                        c.send(http_resp("200 OK", "text/plain",
+                                         ("saved, %d KB free - reboot to apply main.py"
+                                          % (gc.mem_free() // 1024)).encode()))
+                    except OSError:
+                        pass
+                    try:
+                        c.close()
+                    except OSError:
+                        pass
+                    c = None
+                    buf = b""
+        except Exception as e:
+            print("web: loop err", e)
+            if upf is not None:
+                try:
+                    upf.close()
+                except Exception:
+                    pass
+            upf = None
+            buf = b""
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+                c = None
         await asyncio.sleep_ms(20)
 
 
