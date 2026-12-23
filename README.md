@@ -1,0 +1,239 @@
+# ESP32-C3 Modbus RTU 485 节点（MicroPython 版）
+
+WiFi 485 网关 + 轮询采集节点：一台 ESP32-C3 SuperMini 同时提供三种接入方式——
+**WebUI 控制台（:80）**、**Modbus TCP 透传（:502）**、**MQTT 数据发布**，互斥共用一根 RS485 总线。
+
+- 节点控制台：<http://172.16.9.160/>
+- 车间看板：<http://172.16.8.103:8080/dashboard.html>（树莓派托管）
+
+---
+
+## 1. 硬件
+
+### 1.1 主控与接线（已实测验证）
+
+| 项目 | 说明 |
+|---|---|
+| 主控 | ESP32-C3 SuperMini，MicroPython v1.29.0（ESP32_GENERIC_C3） |
+| 485 收发 | MAX485 模块（手动方向控制） |
+| DI（发送） | → GPIO5（UART1 TX） |
+| RO（接收） | → GPIO6（UART1 RX，rxbuf=1024） |
+| DE（方向） | → GPIO4，高电平发送 |
+| RE | 直接接地（常收） |
+| 供电 | 3V3 |
+| 串口参数 | UART1，默认 9600 8N1，可在 WebUI 在线修改（300~1000000） |
+
+### 1.2 已接入设备：无纸记录仪（四通道）
+
+- 从机地址 1，9600 8N1
+- **FC04** 读 reg 0~3：四通道瞬时值，INT16 有符号，精度 0.1（如 ch4 原始值 -500 → -50.0）
+- **FC03** reg 144：小数点位配置寄存器
+- 任务模板 `rec_meas`（slave=1, func=4, start=0, qty=4, interval=2000ms）；
+  如需直接显示工程量：勾选「有符号」+ 换算× 0.1
+
+### 1.3 调试设备
+
+- USB-485 转换器（COM43，可拔）+ PC 从机仿真器 `modbus_slave_sim.py`
+- 节点 USB 直连（COM42，USB-Serial-JTAG，REPL/救砖用）
+
+---
+
+## 2. 技术路线
+
+### 2.1 演进决策
+
+| 阶段 | 方案 | 结论 |
+|---|---|---|
+| ① | ESP-IDF C 版本（`c3-modbus485-node/`，保留备查） | 逻辑正确但迭代成本高 |
+| ② | 把 IDF 逻辑做"必要功能"移植 | 放弃 |
+| ③ | **直接用 MicroPython + asyncio 协程**（`mp_main.py`，当前正式固件） | 单文件、在线更新、AI 可生成模块 |
+
+### 2.2 运行时架构（mp_main.py，单文件 ~35KB）
+
+`asyncio.run(main())` 启动四个协程，全部通过 `mb_lock`（asyncio.Lock）互斥访问 485：
+
+| 协程 | 职责 | 生命周期 |
+|---|---|---|
+| `web_task`（poll 常驻） | HTTP 控制台 + REST API | 核心协程，不可停 |
+| `poll_task` | 遍历 `config.tasks` 表执行轮询，结果存 `state.polls` 并发 MQTT | 核心协程，参数在表格改 |
+| `mqtt_task` | 原生 socket MQTT 3.1.1，30s 心跳，断线自动重连 | 可停止/启动，持久化 |
+| `passthrough_task` | TCP:502 ↔ 485 透传（单客户端） | 可停止/启动，持久化 |
+| `extra/<模块名>` | 用户上传的自定义协程 | 独立启停/重启/热重载 |
+
+**轮询任务 vs 自定义协程**：前者是表格里的声明式配置，由内置 `poll_task` 统一执行，
+只能表达"定时读寄存器→换算→发布"；后者是独立 Python 代码模块，自持锁、自算周期、
+可写寄存器、可做联动/报警逻辑。能用任务表表达的优先用任务表，表达不了的才写 extra 模块。
+
+### 2.3 关键实现细节
+
+- **Modbus RTU**：FC01/02（线圈/离散量）、FC03/04（保持/输入寄存器）、FC05/06（写）。
+  `mb_exchange()`：先冲洗 echo 2ms 静默 → sleep 30ms → 接收窗自适应 `max(60, want*2+80)ms`
+  → CRC16 滑动窗口清洗分帧
+- **透传让路**：502 有客户端时 `poll_task` 自动暂停（透传低延迟优先）
+- **UART 热重配**：WebUI 改 485 参数置 `UART_RELOAD` 标志，由 poll_task 持锁后 `u.init()` 热生效，无需重启
+- **Web 上传流式写盘**：请求头解析后边收边写 flash，32KB 文件不在 RAM 攒缓冲；
+  整个 web_task 有兜底异常保护，任何错误（含 MemoryError）不会杀死协程
+- **HTML 是非 raw 三引号字符串**：JS 内嵌引号必须用 `&quot;` 或事件委托
+  （按钮统一 `data-action`/`data-name` 属性 + 文档级 click 分发）
+
+---
+
+## 3. 网络环境
+
+| 项目 | 值 |
+|---|---|
+| WiFi | EMTEK（强制门户），静态 IP `172.16.9.160/22`，网关/DNS `172.16.8.103` |
+| MQTT Broker | 树莓派 mosquitto `172.16.8.103:1883`(TCP) / `:9001`(WebSocket) |
+| MQTT 账号 | `modbus` / `Mb485Node2026` |
+| 节点 ClientID | 板 MAC（12 位 hex） |
+| 看板 | 树莓派 `~/dashboard/`，systemd `dashboard.service`，端口 8080，零 CDN 依赖（mqtt.min.js、chart.umd.min.js 本地化） |
+
+---
+
+## 4. 操作接口
+
+### 4.1 WebUI 控制台（http://172.16.9.160/）
+
+页面卡片从上到下：**状态栏**（WiFi/IP/运行时长/内存）→ **485 通信参数**（表格，立即生效）
+→ **轮询数值**（3s 自动刷新）→ **轮询任务**（12 列表格编辑器，窄屏横向滚动）
+→ **协程管理**（启停/重启 + 可用模块列表）→ **在线上传程序**。
+
+任务编辑器列：名称 / 从机 / 功能码 / 起始 / 数量 / 间隔ms / **换算**(使能勾选) /
+**换算×**(scale) / **偏置**(offset) / **有符号**(signed) / 启用 / 操作。
+保存规则：`conv={enable,scale,offset,signed}`，signed 勾选始终保留；
+换算计算为 `值 = 原始值 × scale + offset`（原始值先按有符号解析）。
+
+### 4.2 HTTP API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/state` | 运行状态：wifi/ip/uptime/mqtt/pt/mem/polls/coros/services/extras |
+| GET | `/api/cfg` | 完整配置（config.json 内容） |
+| GET | `/api/files` | flash 上 `.py` 文件列表 |
+| POST | `/config` | 整体保存配置（校验 tasks 结构 + uart 范围），自动同步协程生命周期与 UART |
+| POST | `/upload?name=xxx.py` | 上传文件（流式写盘）；传 `main.py` 后需重启生效 |
+| POST | `/coro/start?name=` | 启动协程（内置 mqtt/passthrough 或 extra 模块） |
+| POST | `/coro/stop?name=` | 停止协程（同时更新持久化配置） |
+| POST | `/coro/restart?name=xxx` | 热重载 extra 模块（sys.modules 重载后重新 spawn） |
+| POST | `/reboot` | 重启节点（连接会直接断开，属正常） |
+
+### 4.3 MQTT 接口
+
+| Topic | 载荷 | 说明 |
+|---|---|---|
+| `modbus/node/<mac>/data/<任务名>` | `{"regs":[v1,v2,...]}` | 每个轮询任务一个 topic，已换算后的值 |
+| `modbus/node/<mac>/status` | `{"online":true}` | 在线状态（遗嘱/上线通知） |
+
+看板通过 WebSocket(9001) 订阅 `modbus/node/#` 实时刷新 + 历史曲线。
+
+### 4.4 TCP 502 透传
+
+任意 Modbus 主站工具直连 `172.16.9.160:502`，原始 RTU 帧双向透传到 485 总线，
+无需 USB-485 即可调试总线上任意从机。客户端连接期间内置轮询自动暂停。
+
+### 4.5 PC 侧工具
+
+```bash
+# PC 当 Modbus 从机（接 USB-485 时）
+python modbus_slave_sim.py COM43 [baud] [parity]
+
+# 本地透传主站工具（走 TCP 502，无需串口）
+python pc_modbus_master.py read  1 4 0 4      # 读保持寄存器
+python pc_modbus_master.py iread 1 3 0 8      # 读输入寄存器
+python pc_modbus_master.py wreg  1 6 100 123  # 写单寄存器
+python pc_modbus_master.py coils/din/wcoil ... # 线圈/离散量/写线圈
+```
+
+---
+
+## 5. 配置文件 config.json（flash 根目录）
+
+```json
+{
+  "uart":   {"baud": 9600, "parity": "N", "stop": 1},
+  "tasks": [
+    {"name": "rec_meas", "slave": 1, "func": 4, "start": 0, "qty": 4,
+     "interval_ms": 2000,
+     "conv": {"enable": true, "scale": 0.1, "offset": 0, "signed": true},
+     "enable": true}
+  ],
+  "services": {"mqtt": true, "passthrough": true},
+  "extras": ["extra_demo"]
+}
+```
+
+- `services` / `extras` 由协程启停按钮自动维护，重启后恢复
+- `conv` 缺省时按原始值发布；`enable:false` 时仅 signed 解析生效
+- WebUI 修改任意卡片都走 `POST /config` 全量保存，无需手工编辑
+
+---
+
+## 6. 自定义协程开发（AI 生成规范，参考 task_template.py）
+
+上传 `xxx.py` 后在协程管理点「启动」。加载器约定：
+
+1. 必须提供 `async def run()` 入口（死循环，循环体内**必须 await** 让出调度）
+2. 访问 485 必须持有 `mb_lock`：`async with mb_lock: d = mb_exchange(req)`
+3. 系统注入的辅助对象（直接当模块全局变量用）：
+   `mb_lock` / `build_req(task)` / `parse_resp(req,data)` / `mb_exchange(data)` /
+   `mq_pub(topic,payload)` / `state` / `topic`(已剥 /data 后缀) / `stopic` / `conv_regs` / `crc16`
+4. 修改模块代码后用「重启」按钮热重载，无需重启节点
+5. 示例见 `extra_demo.py`（定时读寄存器 + 自定义 topic 发布）
+
+---
+
+## 7. 部署与运维
+
+### 7.1 固件更新（首选 Web，免 USB）
+
+1. WebUI「在线上传程序」选文件，保存名填 `main.py` → 上传
+2. 点「重启节点」（或 POST /reboot）
+
+命令行等价：
+
+```bash
+python -c "import urllib.request; urllib.request.urlopen(
+  'http://172.16.9.160/upload?name=main.py',
+  data=open('mp_main.py','rb').read(), timeout=60)"
+```
+
+### 7.2 USB 救砖（Web 挂了才用）
+
+```bash
+python -m mpremote connect COM42 cp mp_main.py :main.py
+python -m mpremote connect COM42 reset
+```
+
+注意：打开 COM42 会触发 USB-Serial-JTAG 复位；REPL 注入需等 `>>>` 提示符且单会话独占。
+
+### 7.3 刷 MicroPython 底层固件
+
+`mp_c3.bin` = MicroPython v1.29.0 (ESP32_GENERIC_C3)，
+`esptool.py --chip esp32c3 write_flash 0x0 mp_c3.bin`
+
+### 7.4 已知坑（踩过并修复）
+
+| 问题 | 处理 |
+|---|---|
+| WebUI 全白 | HTML 非 raw 字符串中 `\"` 被 Python 吃掉 → `&quot;` / 事件委托 |
+| 勾选保存丢失 | conv 整体收集 `{enable,scale,offset,signed}`，signed 必保留 |
+| 32KB 上传 web 假死 | 全量攒 RAM 抛 MemoryError 杀死 web_task → 流式写盘 + 兜底异常 |
+| COM43 消失 | USB-485 被拔 → 改走 TCP 502 透传调试 |
+| 看板连不上 | CDN 被墙 → mqtt.js/chart.js 全部本地化并部署树莓派 |
+| topic 带 /data 后缀 | extra 模块注入时已剥掉，直接拼任务名 |
+
+---
+
+## 8. 代码索引
+
+| 文件 | 说明 |
+|---|---|
+| `mp_main.py` | 正式固件（单文件：驱动+协议+四个协程+WebUI） |
+| `task_template.py` | AI 生成自定义协程的模板（含约定注释） |
+| `extra_demo.py` | 模板示例任务 |
+| `modbus_slave_sim.py` | PC Modbus RTU 从机仿真器 |
+| `pc_modbus_master.py` | 本地透传主站工具（TCP 502） |
+| `dashboard.html`(+js) | 车间 MQTT 看板（树莓派 :8080） |
+| `mp_c3.bin` | MicroPython v1.29.0 底层固件 |
+| `c3-modbus485-node/` | 早期 IDF 版本（保留备查，未使用） |
+| `.workbuddy/memory/` | 逐日工作日志 |
