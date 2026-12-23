@@ -59,10 +59,18 @@ def split_frames(buf, last):
     frames = []
     i = 0
     while True:
-        # head is a partial response of the pending request -> wait
-        if (last and i == 0 and len(buf) >= 2 and buf[0] == last[0]
-                and (buf[1] & 0x7F) == last[1] and len(buf) < last[2]):
-            return frames, buf
+        # buffer head continues the pending request's response
+        if last and i == 0 and len(buf) >= 2 and buf[0] == last[0] and (buf[1] & 0x7F) == last[1]:
+            exp = last[2]
+            if buf[1] & 0x80:                # exception response
+                if len(buf) >= 5:
+                    frames.append(buf[:5]); i = 5; last = None
+                else:
+                    return frames, buf       # partial, wait
+            elif len(buf) >= exp and crc_ok(buf[:exp]):
+                frames.append(buf[:exp]); i = exp; last = None
+            elif len(buf) < exp and not (len(buf) >= 8 and crc_ok(buf[:8])):
+                return frames, buf           # partial response, wait
         if len(buf) - i < 8:
             break
         seg = buf[i:]
