@@ -491,6 +491,7 @@ button,input,textarea,select{font-size:13px;padding:5px 8px;margin:2px;border:1p
 button{background:#3478f6;color:#fff;border:none;cursor:pointer}
 button.red{background:#c0392b}
 textarea{width:100%;height:150px;font-family:monospace}
+input.t{padding:3px 5px;width:64px}input.t.w{width:100px}
 #log{font-size:12px;color:#666;margin-top:6px;white-space:pre-wrap}
 </style></head><body>
 <div class="card"><h2>ESP32-C3 Modbus 485 节点 <span id="mqtt" class="badge off">-</span>
@@ -504,10 +505,10 @@ textarea{width:100%;height:150px;font-family:monospace}
 校验 <select id="parity"><option selected>N</option><option>E</option><option>O</option></select>
 停止位 <select id="stop"><option selected>1</option><option>2</option></select>
 <button onclick="saveUart()">应用（立即生效）</button></div>
-<div class="card"><h2>轮询配置（JSON）</h2>
-<textarea id="cfg"></textarea><br>
-<button onclick="saveCfg()">保存配置</button>
-<button onclick="loadCfg()">重新加载</button>
+<div class="card"><h2>轮询任务</h2>
+<table id="tasks" width="100%"></table>
+<button onclick="addTask()">添加任务</button>
+<button onclick="saveTasks()">保存任务</button>
 <button class="red" onclick="reboot()">重启节点</button></div>
 <div class="card"><h2>协程管理</h2>
 <table id="coros" width="100%"></table>
@@ -538,7 +539,14 @@ async function refresh(){
     if($("polls").rows.length>1)for(let i=$("polls").rows.length-1;i>0;i--)$("polls").deleteRow(i);
     $("polls").insertAdjacentHTML("beforeend",h);
     let ch="<tr><th>协程</th><th>类型</th><th style='text-align:right'>操作</th></tr>";
-    for(const c of (s.coros||[])){
+    const run=new Set(s.coros||[]);
+    for(const c of ["mqtt","passthrough"]){
+      const on=run.has(c);
+      ch+="<tr><td>"+c+"</td><td>内置</td><td style='text-align:right'>"+
+        (on?"<button data-action='stop' data-name='"+c+"'>停止</button>":"<span style='color:#999'>已停止 </span><button data-action='start' data-name='"+c+"'>启动</button>")+"</td></tr>";
+      run.delete(c);
+    }
+    for(const c of run){
       let b="",tp="内置";
       if(c.startsWith("extra/")){tp="自定义";
         b="<button data-action='stop' data-name='"+c.slice(6)+"'>停止</button> <button data-action='restart' data-name='"+c.slice(6)+"'>重启</button>";}
@@ -549,17 +557,50 @@ async function refresh(){
     $("coros").innerHTML=ch;
   }catch(e){}
 }
-async function loadCfg(){const r=await fetch('/api/cfg');const j=await r.json();$("cfg").value=JSON.stringify(j,null,2);
-  const u=j.uart||{};$("baud").value=String(u.baud||9600);$("parity").value=u.parity||"N";$("stop").value=String(u.stop||1);}
+function taskRow(t){
+  const cv=t.conv||{};
+  return "<tr><td><input class='t w' data-f='name' value='"+(t.name||"")+"'></td>"+
+  "<td><input class='t n' data-f='slave' type='number' value='"+(t.slave==null?1:t.slave)+"'></td>"+
+  "<td><select data-f='func'>"+[1,2,3,4].map(function(f){return "<option"+(t.func==f?" selected":"")+">"+f+"</option>";}).join("")+"</select></td>"+
+  "<td><input class='t n' data-f='start' type='number' value='"+(t.start==null?0:t.start)+"'></td>"+
+  "<td><input class='t n' data-f='qty' type='number' value='"+(t.qty==null?1:t.qty)+"'></td>"+
+  "<td><input class='t n' data-f='interval_ms' type='number' value='"+(t.interval_ms==null?1000:t.interval_ms)+"'></td>"+
+  "<td><input class='t n' data-f='scale' type='number' step='any' value='"+(cv.scale==null?"":cv.scale)+"' placeholder='原值'></td>"+
+  "<td><input data-f='signed' type='checkbox'"+(cv.signed?" checked":"")+"></td>"+
+  "<td><input data-f='enable' type='checkbox'"+(t.enable===false?"":" checked")+"></td>"+
+  "<td><button data-action='delrow'>删</button></td></tr>";
+}
+async function loadTasks(){
+  const r=await fetch('/api/cfg');const j=await r.json();
+  let h="<tr><th>名称</th><th>从机</th><th>功能码</th><th>起始</th><th>数量</th><th>间隔ms</th><th>换算×</th><th>有符号</th><th>启用</th><th>操作</th></tr>";
+  for(const t of (j.tasks||[]))h+=taskRow(t);
+  $("tasks").innerHTML=h;}
+function addTask(){
+  $("tasks").insertAdjacentHTML("beforeend",
+    taskRow({name:"task"+($("tasks").rows.length),slave:1,func:3,start:0,qty:1,interval_ms:1000}));}
+async function saveTasks(){
+  const tasks=[];
+  for(const tr of $("tasks").rows){
+    const g=f=>tr.querySelector("[data-f='"+f+"']");
+    if(!g("name"))continue;
+    const t={name:g("name").value.trim()||"task",
+      slave:+g("slave").value||1,func:+g("func").value,
+      start:+g("start").value||0,qty:+g("qty").value||1,
+      interval_ms:+g("interval_ms").value||1000};
+    const sc=g("scale").value.trim();
+    if(sc!==""||g("signed").checked)t.conv={scale:sc===""?1:+sc,signed:g("signed").checked};
+    if(!g("enable").checked)t.enable=false;
+    tasks.push(t);
+  }
+  const r0=await fetch('/api/cfg');const j=await r0.json();
+  j.tasks=tasks;
+  const r=await fetch('/config',{method:'POST',body:JSON.stringify(j)});
+  log(await r.text());loadTasks();}
 async function saveUart(){
   const r0=await fetch('/api/cfg');const j=await r0.json();
   j.uart={baud:+$("baud").value,parity:$("parity").value,stop:+$("stop").value};
   const r=await fetch('/config',{method:'POST',body:JSON.stringify(j)});
   log(await r.text());refresh();}
-async function saveCfg(){
-  try{JSON.parse($("cfg").value);}catch(e){log("JSON 格式错误");return;}
-  const r=await fetch('/config',{method:'POST',body:$("cfg").value});
-  log(await r.text());}
 async function upload(){
   const f=$("file").files[0];const name=$("fname").value.trim();
   if(!f||!name){log("请选择文件并填写保存名");return;}
@@ -579,8 +620,11 @@ async function loadFiles(){
   $("files").innerHTML=h;}
 async function reboot(){if(!confirm("确定重启节点？"))return;
   await fetch('/reboot',{method:'POST'});log("重启中...");}
-refresh();setInterval(refresh,3000);loadCfg();loadFiles();
-document.addEventListener("click",function(e){const b=e.target.closest("button[data-action]");if(!b)return;coro(b.getAttribute("data-action"),b.getAttribute("data-name"));});
+refresh();setInterval(refresh,3000);loadTasks();loadFiles();
+document.addEventListener("click",function(e){const b=e.target.closest("button[data-action]");if(!b)return;
+  const a=b.getAttribute("data-action");
+  if(a==="delrow"){b.closest("tr").remove();return;}
+  coro(a,b.getAttribute("data-name"));});
 </script></body></html>"""
 
 
@@ -647,17 +691,30 @@ def handle_request(method, path, body):
                 return http_resp("400 Bad Request", "text/plain", b"core task cannot be stopped")
             key = name if name in TASKS else ("extra/" + name if "extra/" + name in TASKS else name)
             ok, msg = kill(key)
+            if ok:                    # persist so it stays stopped after reboot
+                if name in ("mqtt", "passthrough"):
+                    CONFIG.setdefault("services", {})[name] = False
+                    save_cfg(CONFIG)
+                elif key.startswith("extra/"):
+                    CONFIG["extras"] = [x for x in (CONFIG.get("extras") or []) if x != name]
+                    save_cfg(CONFIG)
             return http_resp("200 OK", "text/plain", ("%s: %s" % (name, msg)).encode())
         if action == "start":
             if name in ("web", "poll"):
                 return http_resp("400 Bad Request", "text/plain", b"core task always running")
             if name in ("mqtt", "passthrough"):
                 ok, msg = spawn(name, mqtt_task() if name == "mqtt" else passthrough_task())
+                if ok:
+                    CONFIG.setdefault("services", {})[name] = True
+                    save_cfg(CONFIG)
             else:
                 try:
                     ok, msg = spawn_extra(name)
                 except Exception as e:
                     return http_resp("400 Bad Request", "text/plain", ("start fail: %s" % e).encode())
+                if ok and name not in (CONFIG.get("extras") or []):
+                    CONFIG.setdefault("extras", []).append(name)
+                    save_cfg(CONFIG)
             return http_resp("200 OK", "text/plain", ("%s: %s" % (name, msg)).encode())
         if action == "restart":
             try:
