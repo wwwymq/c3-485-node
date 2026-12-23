@@ -21,7 +21,7 @@ WiFi 485 网关 + 轮询采集节点：一台 ESP32-C3 SuperMini 同时提供三
 | DE（方向） | → GPIO4，高电平发送 |
 | RE | 直接接地（常收） |
 | 供电 | 3V3 |
-| 串口参数 | UART1，默认 9600 8N1，可在 WebUI 在线修改（300~1000000） |
+| 串口参数 | UART1，默认 9600 8N1；波特率 300~1000000、数据位 7/8/9、校验 N/E/O、停止位 1/2，WebUI 在线修改热生效 |
 
 ### 1.2 已接入设备：无纸记录仪（四通道）
 
@@ -150,7 +150,7 @@ python pc_modbus_master.py coils/din/wcoil ... # 线圈/离散量/写线圈
 
 ```json
 {
-  "uart":   {"baud": 9600, "parity": "N", "stop": 1},
+  "uart":   {"baud": 9600, "bits": 8, "parity": "N", "stop": 1},
   "tasks": [
     {"name": "rec_meas", "slave": 1, "func": 4, "start": 0, "qty": 4,
      "interval_ms": 2000,

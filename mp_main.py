@@ -18,7 +18,7 @@ TCP_PORT = 502
 CFG_FILE = "config.json"
 
 DEFAULT_CFG = {
-    "uart": {"baud": 9600, "parity": "N", "stop": 1},
+    "uart": {"baud": 9600, "bits": 8, "parity": "N", "stop": 1},
     "tasks": [
         {"name": "meter1", "slave": 1, "func": 3, "start": 0, "qty": 8, "interval_ms": 1000}
     ]
@@ -67,7 +67,7 @@ def apply_uart():
     global UART_RELOAD
     uc = CONFIG.get("uart") or {}
     par = str(uc.get("parity", "N")).upper()
-    u.init(baudrate=int(uc.get("baud", 9600)), bits=8,
+    u.init(baudrate=int(uc.get("baud", 9600)), bits=int(uc.get("bits", 8)),
            parity=None if par == "N" else (0 if par == "E" else 1),
            stop=int(uc.get("stop", 1)), tx=5, rx=6, timeout=10, rxbuf=1024)
     UART_RELOAD = False
@@ -504,10 +504,9 @@ input.t{padding:3px 5px;width:64px}input.t.w{width:100px}
 <span id="pt" class="badge off">502</span></h2>
 <div id="status">-</div></div>
 <div class="card"><h2>485 通信参数 <span id="uartcur" style="font-size:12px;color:#666;font-weight:normal"></span></h2>
-<table width="100%"><tr><th>波特率</th><th>校验</th><th>停止位</th><th style="text-align:right">操作</th></tr>
-<tr><td><select id="baud">
-<option>1200</option><option>2400</option><option>4800</option><option selected>9600</option>
-<option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></td>
+<table width="100%"><tr><th>波特率</th><th>数据位</th><th>校验</th><th>停止位</th><th style="text-align:right">操作</th></tr>
+<tr><td><input id="baud" type="number" min="300" max="1000000" step="1" value="9600" style="width:110px"></td>
+<td><select id="bits"><option selected>8</option><option>7</option><option>9</option></select></td>
 <td><select id="parity"><option selected>N</option><option>E</option><option>O</option></select></td>
 <td><select id="stop"><option selected>1</option><option>2</option></select></td>
 <td style="text-align:right"><button onclick="saveUart()">应用（立即生效）</button></td></tr></table></div>
@@ -539,7 +538,11 @@ async function refresh(){
       " | 运行 "+s.uptime_s+"s | 内存 "+(s.mem_total/1024).toFixed(0)+"KB 用 "+s.mem_pct+"%"+
       " (剩 "+(s.mem_free/1024).toFixed(0)+"KB)";
     const u=s.uart||{};
-    $("uartcur").textContent="当前: "+(u.baud||9600)+" "+(u.parity||"N")+(u.stop||1);
+    $("uartcur").textContent="当前: "+(u.baud||9600)+" "+(u.bits||8)+(u.parity||"N")+(u.stop||1);
+    if(u.baud)$("baud").value=u.baud;
+    if(u.bits)$("bits").value=u.bits;
+    if(u.parity)$("parity").value=u.parity;
+    if(u.stop)$("stop").value=u.stop;
     let h="";
     for(const k in s.polls){const p=s.polls[k];
       h+="<tr><td>"+k+"</td><td>"+(p.regs?p.regs.join(", "):"-")+"</td><td>"+
@@ -610,7 +613,8 @@ async function saveTasks(){
   log(await r.text());loadTasks();}
 async function saveUart(){
   const r0=await fetch('/api/cfg');const j=await r0.json();
-  j.uart={baud:+$("baud").value,parity:$("parity").value,stop:+$("stop").value};
+  j.uart={baud:+$("baud").value||9600,bits:+$("bits").value||8,
+          parity:$("parity").value,stop:+$("stop").value};
   const r=await fetch('/config',{method:'POST',body:JSON.stringify(j)});
   log(await r.text());refresh();}
 async function upload(){
@@ -678,6 +682,8 @@ def handle_request(method, path, body):
                 b = int(uc.get("baud", 9600))
                 if not (300 <= b <= 1000000):
                     raise ValueError("baud out of range")
+                if int(uc.get("bits", 8)) not in (7, 8, 9):
+                    raise ValueError("bits must be 7/8/9")
                 if str(uc.get("parity", "N")).upper() not in ("N", "E", "O"):
                     raise ValueError("parity must be N/E/O")
                 if int(uc.get("stop", 1)) not in (1, 2):
